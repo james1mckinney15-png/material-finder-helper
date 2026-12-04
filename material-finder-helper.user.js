@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.0.3
+// @version      1.0.4
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Finder.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -41,6 +41,8 @@
       const o = JSON.parse(json);
       o.host = location.hostname; o.at = Date.now(); o.done = false;
       sessionStorage.setItem(KEY, JSON.stringify(o));
+      // take the order out of the address before the site's own code sees it (McMaster turns #mf=... into a broken page)
+      try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) {}
     }
   } catch (e) { /* bad link: ignore */ }
   let order = null;
@@ -98,7 +100,7 @@
     const site = location.hostname.replace(/^www\./, '');
     banner(ok, text + (ok ? ' Check it before you buy.' : ' This vendor probably updated their website, so the order helper needs a fix. Tell Claude: "Fix the order helper for ' + site + '." The link still opened the right page.'));
   }
-  const lenTxt = L => { const w = Math.floor(L + 1e-9), f = L - w; return w + (f ? ' ' + fracText(f) : '') + '"'; };
+  const lenTxt = L => { const w = Math.floor(L + 1e-9), f = L - w; if (f && Math.abs(f * 16 - Math.round(f * 16)) > 1e-6) return (+L.toFixed(3)) + '"'; return w + (f ? ' ' + fracText(f) : '') + '"'; };
 
   // ---------- per-vendor fillers ----------
   const H = location.hostname.replace(/^www\./, '');
@@ -174,6 +176,72 @@
       const u = await waitFor(() => $('#quantity-uom-dropdown-uom')); if (!u) return [false, 'quantity box not found. Open the exact size product page.'];
       setVal(u, 'IN'); await sleep(400); const tot = Math.ceil(totalIn - 1e-9); setVal($('#quantity-uom-input-uom'), tot);
       return [true, tot + '" total entered (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + ').'];
+    },
+    'mcmaster.com': async () => {
+      // McMaster only honors filters reached through its own sidebar links, so walk them one at a time.
+      // Each step is a real page load; the order rides along in sessionStorage.
+      const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {} };
+      const PART = /^\d{4,5}[A-Z]\d{1,4}$/;
+      const go = href => { location.assign(new URL(href, location.href).href); return new Promise(() => {}); }; // page reloads; this run ends
+      const ready = await waitFor(() => $$('a[href*="~"]').length > 5 || $$('a').some(a => PART.test(a.textContent.trim())) || $('input[class*=quantityInput]'), 20000);
+      if (!ready) return [false, 'the McMaster page did not load its filters.'];
+      await sleep(1200);
+      const pick = order.mc;
+      // ---- final page: length chosen, set quantity ----
+      if (pick) {
+        const lenLinks = $$('a').filter(a => (a.getAttribute('href') || '').includes(pick.part + '-'));
+        const onPart = location.pathname.toUpperCase().includes(pick.part.toUpperCase());
+        const want = lenLinks.find(a => { const n = nums(a.textContent); return n.length === 1 && Math.abs(n[0] - pick.ft) < 1e-6; });
+        if (onPart && want && !location.pathname.includes(want.getAttribute('href').replace(/\//g, ''))) return go(want.getAttribute('href'));
+        const q = await waitFor(() => $$('input[class*=quantityInput]').find(vis), 10000);
+        if (!onPart) return go('/' + pick.part + '/');
+        if (!q) return [false, 'the quantity box was not found on the part page.'];
+        setVal(q, pick.bars);
+        const ftTxt = pick.ft === 0.5 ? '1/2' : String(pick.ft);
+        return [true, pick.part + ': ' + pick.bars + ' × ' + ftTxt + ' ft bars (' + pick.per + ' pieces of ' + lenTxt(len) + ' per bar, ' + pick.per * pick.bars + ' total for your ' + qty + '). About $' + (pick.cost).toFixed(2) + '.'];
+      }
+      // ---- catalog page: apply the next filter ----
+      const links = $$('a').filter(a => /^[a-z0-9-]+~/.test(a.getAttribute('href') || ''));
+      const group = key => links.filter(a => a.getAttribute('href').startsWith(key + '~'));
+      const applied = key => new RegExp('/' + key + '~').test(location.pathname);
+      const grade = String(order.grade || '').toLowerCase(), mat = String(order.mat || '').toLowerCase().replace(/ steel$/, '');
+      if (grade && !location.pathname.toLowerCase().includes('material~' + grade)) {
+        const g = group('material').find(a => a.textContent.toLowerCase().includes(grade));
+        if (g) return go(g.getAttribute('href'));
+        const m = group('material').find(a => mat && a.textContent.trim().toLowerCase().startsWith(mat));
+        if (m && !applied('material')) return go(m.getAttribute('href'));
+      }
+      const shapeRe = { round: /^rod$/i, square: /^(square )?bar$/i, flat: /^(rectangular )?bar$/i, plate: /^(plate|sheet)$/i, tube: /^round tube$/i, sqtube: /^(square|rectangular) tube$/i, angle: /angle/i }[order.shape];
+      if (shapeRe && !applied('shape')) { const sh = group('shape').find(a => shapeRe.test(a.textContent.trim())); if (sh) return go(sh.getAttribute('href')); }
+      const d = need;
+      const steps = { round: [['diameter', d[0]]], square: [['thickness', d[0]], ['width', d[0]]], flat: [['thickness', d[0]], ['width', d[1]]], plate: [['thickness', d[0]]],
+        tube: [['od', d[0]], ['wall-thickness', order.wall]], sqtube: [['width', d[0]], ['wall-thickness', order.wall]], angle: [['leg-length', Math.max(d[0] || 0, d[1] || 0)], ['thickness', d[2]]] }[order.shape] || [];
+      for (const [key, v] of steps) {
+        if (!v || applied(key)) continue;
+        const opts = group(key).filter(a => !/mm/i.test(a.textContent));
+        const best = bestOption(opts, a => a.textContent, [v]);
+        if (best) return go(best.getAttribute('href'));
+      }
+      // ---- product table: pick the cheapest bar length that covers the cut list ----
+      let bestRow = null;
+      for (const tbl of $$('table')) {
+        const head = tbl.tHead ? tbl.tHead.innerText.replace(/\s+/g, ' ') : '';
+        const lens = [...head.matchAll(/(\d+(?:\s+\d+\/\d+|\/\d+)?)\s*ft\.\s*Long/g)].map(m => nums(m[1])[0] || 0.5 * (m[1] === '1/2'));
+        if (!lens.length) continue;
+        for (const tr of tbl.tBodies ? [...tbl.tBodies].flatMap(b => [...b.rows]) : []) {
+          const a = [...tr.querySelectorAll('a')].find(x => PART.test(x.textContent.trim())); if (!a) continue;
+          const prices = [...tr.innerText.matchAll(/\$([\d,]+\.\d\d)/g)].map(m => +m[1].replace(/,/g, ''));
+          if (prices.length !== lens.length) continue;
+          lens.forEach((ft, i) => {
+            const per = Math.floor((ft * 12 - 0.125) / len); if (per < 1) return;
+            const bars = Math.ceil(qty / per), cost = bars * prices[i];
+            if (!bestRow || cost < bestRow.cost - 0.005) bestRow = { part: a.textContent.trim(), ft, per, bars, cost };
+          });
+        }
+      }
+      if (!bestRow) return [false, 'no McMaster bar length fits ' + qty + ' × ' + lenTxt(len) + ' with these filters. Pick the part by hand.'];
+      order.mc = bestRow; save();
+      return go('/' + bestRow.part + '/');
     },
     'noxmetals.com': async () => {
       const L = await waitFor(() => $$('input[id$="-length"]').find(vis)); if (!L) return [false, 'length box not found.'];
