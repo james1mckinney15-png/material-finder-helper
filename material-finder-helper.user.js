@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.1.0
+// @version      1.2.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Finder.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -277,9 +277,45 @@
       return [true, size + ', ' + (perFt ? ft + ' ft total (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + '; they sell rod by the foot)' : 'qty ' + qty) + '.'];
     },
     'ryerson.com': async () => {
-      const u = await waitFor(() => $('#quantity-uom-dropdown-uom')); if (!u) return [false, 'quantity box not found. Open the exact size product page.'];
+      // Ryerson is one app page: search box, then sidebar filters (radio buttons), then the product. Walk it in place.
+      const onProduct = () => $('#quantity-uom-dropdown-uom');
+      if (order.search && !onProduct()) {
+        const box = await waitFor(() => $('#search-bar-input'), 15000); if (!box) return [false, 'search box not found.'];
+        const words = [order.grade, String(order.mat || '').replace(/ \(.*\)/, '').toLowerCase(), { round: 'round bar', square: 'square bar', flat: 'flat bar', plate: 'plate', tube: 'round tube', sqtube: 'square tube', angle: 'angle' }[order.shape]].filter(Boolean).join(' ');
+        box.focus(); setVal(box, words); ['keydown', 'keypress', 'keyup'].forEach(t => box.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })));
+        await waitFor(() => /Search Results for/.test(document.body.innerText), 15000); await sleep(2500);
+        const HEADS = ['Product', 'Form', 'Shape', 'Primary Grade', 'Diameter', 'Side A', 'Side B', 'Gauge', 'Thickness', 'Width', 'Wall 1 - Inch', 'Length', 'Type', 'OD', 'ID - Inch'];
+        const section = name => { const h = $$('span').find(x => x.childElementCount === 0 && x.textContent.trim() === name); if (!h) return null;
+          let e = h; for (let k = 0; k < 6 && e.parentElement; k++) { e = e.parentElement; if ($$('input[type=radio],input[type=checkbox]', e).length) { const other = $$('span', e).some(x => x !== h && x.childElementCount === 0 && HEADS.includes(x.textContent.trim())); return other ? null : e; } } return null; };
+        const options = sec => $$('input[type=radio],input[type=checkbox]', sec).map(inp => { let r = inp; for (let k = 0; k < 5 && r.parentElement; k++) { r = r.parentElement; if (r.innerText.trim()) break; } return { inp, t: r.innerText.trim().replace(/\s+/g, ' ') }; });
+        const apply = async (name, test) => { let sec = section(name); if (!sec) return null;
+          let o = options(sec).find(x => test(x.t));
+          if (!o) { const more = $$('button,a,span', sec).find(x => /view more/i.test(x.textContent)); if (more) { more.click(); await sleep(800); sec = section(name) || sec; o = options(sec).find(x => test(x.t)); } }
+          if (!o) return null; (o.inp.closest('label') || o.inp).click(); await sleep(3500); return o.t; };
+        const shapeName = { round: /^Round\b/, square: /^Square\b/, flat: /^(Flat|Rectangle)\b/, plate: /^(Flat|Rectangle)\b/, tube: /^Round\b/, sqtube: /^(Square|Rectangle)\b/, angle: /^Angle\b/ }[order.shape];
+        if (shapeName) await apply('Shape', t => shapeName.test(t));
+        if (order.grade) await apply('Primary Grade', t => t.toLowerCase().startsWith(String(order.grade).toLowerCase()));
+        const sizeAt = (want) => t => { const n = nums(t)[0]; return n + 0.0005 >= want && n - want < 0.0005; }; // exact size first
+        const dimSec = { round: 'Diameter', square: 'Side A', flat: 'Thickness', plate: 'Thickness', tube: 'OD', sqtube: 'Side A' }[order.shape];
+        if (dimSec && need[0]) await apply(dimSec, sizeAt(need[0]));
+        // read the result cards and take the first whose fields fit
+        const cards = () => { const seen = new Set(); return $$('a[href^="/store/products/"]').filter(a => !seen.has(a.getAttribute('href')) && seen.add(a.getAttribute('href'))).map(a => {
+          let e = a; for (let k = 0; k < 8 && e.parentElement; k++) { const p = e.parentElement; if (new Set($$('a[href^="/store/products/"]', p).map(z => z.getAttribute('href'))).size > 1) break; e = p; }
+          return { a, t: e.innerText.replace(/\s+/g, ' ') }; }); };
+        const field = (t, f) => { const m = t.match(new RegExp(f + '\\s+([\\d.]+)\\s*IN', 'i')); return m ? +m[1] : null; };
+        const fits = c => { const t = c.t; if (order.grade && !t.toLowerCase().includes('grade ' + String(order.grade).toLowerCase())) return false;
+          if (order.shape === 'round') { const d = field(t, 'Diameter'); return d != null && d + 0.0005 >= need[0] && d - need[0] < 0.26; }
+          if (order.shape === 'square') { const a = field(t, 'Side A') ?? field(t, 'Thickness'); return a != null && a + 0.0005 >= need[0] && a - need[0] < 0.26; }
+          if (order.shape === 'flat' || order.shape === 'plate') { const th = field(t, 'Thickness'), w = field(t, 'Width'); return th != null && th + 0.0005 >= need[0] && (!need[1] || (w != null && w + 0.0005 >= need[1])); }
+          return true; };
+        const hit = await waitFor(() => cards().find(fits), 8000);
+        if (!hit) { order.done = true; save(); return [false, 'Ryerson shows no ' + what() + ' online. Call them: 855-793-7766.']; }
+        hit.a.click(); const p = await waitFor(onProduct, 15000); if (!p) return [false, 'the product page did not open.'];
+        await sleep(1500);
+      }
+      const u = await waitFor(onProduct); if (!u) return [false, 'quantity box not found. Open the exact size product page.'];
       setVal(u, 'IN'); await sleep(400); const tot = Math.ceil(totalIn - 1e-9); setVal($('#quantity-uom-input-uom'), tot);
-      return [true, tot + '" total entered (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + ').'];
+      return [true, tot + '" total entered (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + '). Use Define Cut on this page if you want them cut to length.'];
     },
     'mcmaster.com': async () => {
       // McMaster only honors filters reached through its own sidebar links, so walk them one at a time.
@@ -385,7 +421,7 @@
   const what = () => [order.grade, String(order.mat || '').toLowerCase(), { round: 'round bar', square: 'square bar', flat: 'flat bar', plate: 'plate', tube: 'round tube', sqtube: 'square tube', angle: 'angle' }[order.shape]].filter(Boolean).join(' ') + (need.length ? ' at ' + need.map(lenTxt).join(' × ') + ' or bigger' : '');
   async function run() {
     const key = Object.keys(sites).find(k => H === k || H.endsWith('.' + k));
-    if (key !== 'mcmaster.com' && PRODUCT[key] !== undefined || !key) {
+    if (key !== 'mcmaster.com' && key !== 'ryerson.com' && PRODUCT[key] !== undefined || !key) {
       const sel = PRODUCT[key];
       // search and list pages can carry buy boxes too (Metals Depot), so never treat a search address as the product page
       const searchy = /\/search|search\.(php|aspx|cfm)|searchsuper|search-results|productlist\.php|[?&](s|q|keyword|searchtext|string|terms|searchterm)=/i.test(location.pathname + location.search);
