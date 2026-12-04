@@ -282,7 +282,10 @@
       if (order.search && !onProduct()) {
         const box = await waitFor(() => $('#search-bar-input'), 15000); if (!box) return [false, 'search box not found.'];
         const words = [order.grade, String(order.mat || '').replace(/ \(.*\)/, '').toLowerCase(), { round: 'round bar', square: 'square bar', flat: 'flat bar', plate: 'plate', tube: 'round tube', sqtube: 'square tube', angle: 'angle' }[order.shape]].filter(Boolean).join(' ');
-        box.focus(); setVal(box, words); ['keydown', 'keypress', 'keyup'].forEach(t => box.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })));
+        order.ryHops = (order.ryHops || 0) + 1; save(); if (order.ryHops > 6) return [false, 'Ryerson kept reloading. Pick the bar by hand; the helper fills the quantity on the product page.'];
+        if (!/\/store\/search/.test(location.pathname) || order.ryHops === 1) { // type the search once; the page reloads into results and this runs again
+          box.focus(); setVal(box, words); ['keydown', 'keypress', 'keyup'].forEach(t => box.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })));
+        }
         await waitFor(() => /Search Results for/.test(document.body.innerText), 15000); await sleep(2500);
         const HEADS = ['Product', 'Form', 'Shape', 'Primary Grade', 'Diameter', 'Side A', 'Side B', 'Gauge', 'Thickness', 'Width', 'Wall 1 - Inch', 'Length', 'Type', 'OD', 'ID - Inch'];
         const section = name => { const h = $$('span').find(x => x.childElementCount === 0 && x.textContent.trim() === name); if (!h) return null;
