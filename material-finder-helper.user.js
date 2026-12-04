@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.0.2
+// @version      1.0.3
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Finder.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -192,9 +192,16 @@
     const l = up(len, 1 / 16); if (L) setVal(L, l.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')); if (Q) setVal(Q, qty);
     return [true, (L ? 'length ' + lenTxt(l) : '') + (L && Q ? ' and ' : '') + (Q ? 'qty ' + qty : '') + ' filled in.'];
   }
+  // links that open a vendor's search page carry search:1. Keep the order until he clicks into a size.
+  const onSearch = () => /search|keyword=|searchtext=|searchterm=|[?&]s=/i.test(location.pathname + location.search);
   async function run() {
+    if (order.search && onSearch()) { banner(true, 'click the size you want. Your length and quantity fill in on that page.'); return; }
     const key = Object.keys(sites).find(k => H === k || H.endsWith('.' + k));
-    try { const [ok, msg] = await (key ? sites[key]() : generic()); finish(ok, msg); }
+    try {
+      const [ok, msg] = await (key ? sites[key]() : generic());
+      if (!ok && order.search) { banner(true, 'open the exact size you want and the helper fills it in there.'); return; } // not a product page yet: keep waiting
+      finish(ok, msg);
+    }
     catch (e) { finish(false, 'something on this page changed (' + (e && e.message || e) + '). Enter ' + qty + ' × ' + lenTxt(up(len, 1 / 16)) + '.'); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(run, 800)); else setTimeout(run, 800);
