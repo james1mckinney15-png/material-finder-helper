@@ -292,12 +292,12 @@
           let e = h; for (let k = 0; k < 6 && e.parentElement; k++) { e = e.parentElement; if ($$('input[type=radio],input[type=checkbox]', e).length) { const other = $$('span', e).some(x => x !== h && x.childElementCount === 0 && HEADS.includes(x.textContent.trim())); return other ? null : e; } } return null; };
         const options = sec => $$('input[type=radio],input[type=checkbox]', sec).map(inp => { let r = inp; for (let k = 0; k < 5 && r.parentElement; k++) { r = r.parentElement; if (r.innerText.trim()) break; } return { inp, t: r.innerText.trim().replace(/\s+/g, ' ') }; });
         const apply = async (name, test) => { let sec = section(name); if (!sec) return null;
-          let o = options(sec).find(x => test(x.t));
-          if (!o) { const more = $$('button,a,span', sec).find(x => /view more/i.test(x.textContent)); if (more) { more.click(); await sleep(800); sec = section(name) || sec; o = options(sec).find(x => test(x.t)); } }
+          const live = x => test(x.t) && !/\s0$/.test(x.t); // skip options with no products
+          let o = options(sec).find(live);
+          if (!o) { const more = $$('button,a,span', sec).find(x => /view more/i.test(x.textContent)); if (more) { more.click(); await sleep(800); sec = section(name) || sec; o = options(sec).find(live); } }
           if (!o) return null; (o.inp.closest('label') || o.inp).click(); await sleep(3500); return o.t; };
         const shapeName = { round: /^Round\b/, square: /^Square\b/, flat: /^(Flat|Rectangle)\b/, plate: /^(Flat|Rectangle)\b/, tube: /^Round\b/, sqtube: /^(Square|Rectangle)\b/, angle: /^Angle\b/ }[order.shape];
         if (shapeName) await apply('Shape', t => shapeName.test(t));
-        if (order.grade) await apply('Primary Grade', t => t.toLowerCase().startsWith(String(order.grade).toLowerCase()));
         const sizeAt = (want) => t => { const n = nums(t)[0]; return n + 0.0005 >= want && n - want < 0.0005; }; // exact size first
         const dimSec = { round: 'Diameter', square: 'Side A', flat: 'Thickness', plate: 'Thickness', tube: 'OD', sqtube: 'Side A' }[order.shape];
         if (dimSec && need[0]) await apply(dimSec, sizeAt(need[0]));
