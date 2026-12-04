@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.0.4
+// @version      1.1.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Finder.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -47,6 +47,12 @@
   } catch (e) { /* bad link: ignore */ }
   let order = null;
   try { order = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) {}
+  // some vendors reload the page after the helper fills it (Interstate): show the finished note once more
+  if (order && order.done && order.msg && !order.shown && Date.now() - (order.doneAt || 0) < 90000) {
+    order.shown = true; try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {}
+    const show = () => { const b = document.createElement('div'); b.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;background:' + (order.ok ? '#15191e' : '#7a1f17') + ';color:#fff;font:14px/1.4 system-ui,sans-serif;padding:12px 14px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3)'; b.textContent = order.msg; b.onclick = () => b.remove(); document.body.append(b); setTimeout(() => b.remove(), 20000); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+  }
   if (!order || order.done || Date.now() - order.at > 30 * 60 * 1000) return; // only within 30 min of opening the link
 
   // ---------- helpers ----------
@@ -96,11 +102,87 @@
     document.body.append(b); setTimeout(() => b.remove(), 20000);
   }
   function finish(ok, text) {
-    order.done = true; try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {}
     const site = location.hostname.replace(/^www\./, '');
-    banner(ok, text + (ok ? ' Check it before you buy.' : ' This vendor probably updated their website, so the order helper needs a fix. Tell Claude: "Fix the order helper for ' + site + '." The link still opened the right page.'));
+    const full = text + (ok ? ' Check it before you buy.' : ' This vendor probably updated their website, so the order helper needs a fix. Tell Claude: "Fix the order helper for ' + site + '." The link still opened the right page.');
+    order.done = true; order.ok = ok; order.msg = (ok ? 'Material Finder: ' : 'Material Finder could not finish: ') + full; order.doneAt = Date.now(); order.shown = false;
+    try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {}
+    banner(ok, full);
   }
   const lenTxt = L => { const w = Math.floor(L + 1e-9), f = L - w; if (f && Math.abs(f * 16 - Math.round(f * 16)) > 1e-6) return (+L.toFixed(3)) + '"'; return w + (f ? ' ' + fracText(f) : '') + '"'; };
+
+  // ---------- pick the right product on a vendor's search or category page ----------
+  function mfPick(order) {
+    const SHAPE = {
+      round: [/\bround\b|\brod\b|\brd\b/, /tube|tubing|pipe|hex|square|flat|sheet|plate|angle|channel|rectangular/],
+      square: [/\bsquare\b|\bsq\b/, /tube|tubing|pipe|hex|round|flat|sheet|plate|angle|channel/],
+      flat: [/\bflat\b|rectangular bar|rectangle bar|\bbar\b/, /tube|tubing|pipe|hex|round|square|sheet|plate|angle|channel/],
+      plate: [/\bplate\b|\bsheet\b/, /tube|tubing|pipe|round|rod|angle|channel/],
+      tube: [/round tube|tube|tubing|pipe/, /square|rectangular|flat|sheet|plate|angle|channel/],
+      sqtube: [/(square|rectangular) tub/, /round|flat|sheet|plate|angle|channel|pipe/],
+      angle: [/\bangle\b/, /tube|tubing|pipe|round|rod|flat|sheet|plate|channel/]
+    }[order.shape] || [/./, /$^/];
+    const grade = String(order.grade || '').toLowerCase();
+    // pages sold as "Sheet & Rod" count as rod when you want round, sheet when you want plate
+    const combo = t => order.shape === 'round' ? t.replace(/sheets?\s*(&|and|-|\/)\s*rods?/g, 'rod') : order.shape === 'plate' ? t.replace(/sheets?\s*(&|and|-|\/)\s*rods?/g, 'sheet') : t;
+    const matWords = { 'aluminum': /alumin/, 'stainless steel': /stainless|\bss\b/, 'carbon steel': /steel|\bcs\b|1018|a36|1045/, 'alloy steel': /4140|4340|alloy/, 'tool steel': /tool steel|\b(a2|d2|o1|s7|h13)\b/,
+      'uhmw': /uhmw/, 'acetal (delrin)': /acetal|delrin/, 'nylon': /nylon/, 'brass': /brass/, 'bronze': /bronze/, 'copper': /copper/, 'titanium': /titanium/ }[String(order.mat || '').toLowerCase()];
+    const host = location.hostname;
+    const skip = el => el.closest('header,nav,footer,[role=navigation],.breadcrumb,.breadcrumbs,.pagination,.facets,.filters,aside');
+    const links = [...document.querySelectorAll('a[href]')].filter(a => {
+      try { const u = new URL(a.href); if (u.hostname !== host || u.href.split('#')[0] === location.href.split('#')[0]) return false; } catch (e) { return false; }
+      if (skip(a)) return false; const r = a.getBoundingClientRect(); return r.width > 0 && r.height > 0;
+    });
+    // card text: walk up while the box holds only links to the same page
+    const cardText = a => { let el = a, best = a; for (let i = 0; i < 5 && el.parentElement; i++) { el = el.parentElement;
+        const hrefs = new Set([...el.querySelectorAll('a[href]')].map(x => x.href.split('#')[0])); if (hrefs.size > 2) break; best = el; }
+      return (best.innerText + ' ' + (a.title || '') + ' ' + [...best.querySelectorAll('img[alt]')].map(i => i.alt).join(' ')).replace(/\s+/g, ' ').toLowerCase(); };
+    // sizes in a product title: inch-marked numbers ( 1-1/4", 1.25 in, 1/2 inch ); else the first number before the material word
+    const sizesOf = t => {
+      const c = t.replace(/\$\s*[\d,]+(\.\d+)?/g, ' ').replace(/\d+(\.\d+)?\s*%/g, ' ').replace(/(part|item|sku|model)\s*(#|no\.?|number)?\s*:?\s*[\w-]+/g, ' ').replace(/\b\d{3,5}-t\d+\w*|\b(t|h)\d{1,4}\b/g, ' ').replace(/(\d)\s*-\s*(\d+\/\d+)/g, '$1 $2');
+      const marked = [...c.matchAll(/(\d+\s+\d+\/\d+|\d+\/\d+|\d*\.\d+|\d+)\s*(?:"|”|''|in\b|inch)/g)].map(m => nums(m[1])[0]).filter(x => x > 0 && x < 50);
+      if (marked.length) return marked;
+      const head = c.split(/alumin|stainless|steel|brass|bronze|copper|titanium|acetal|delrin|nylon|uhmw|plastic/)[0];
+      const h = nums(head).filter(x => x > 0 && x < 50); if (h.length) return h.slice(0, 1);
+      // titles like "Aluminum Round Bar 1-1/4 (Grade 6061)": drop grade numbers, take the first size
+      const rest = c.replace(/\(?grade[^)]*\)?/g, ' ').replace(/\b\d{4}\b|\b(303|304l?|316l?|410|416|440c?|360|260|464|932|954|510|110|101|145)\b|\b17-4\b|\b15-5\b/g, ' ');
+      return nums(rest).filter(x => x > 0 && x < 50).slice(0, 1);
+    };
+    const need = (order.dims || [])[0] || 0;
+    const seen = new Map();
+    for (const a of links) {
+      const href = a.href.split('#')[0]; const t = cardText(a);
+      if (t.length < 6 || t.length > 600) continue;
+      let s = 0;
+      { const t2 = combo(t); if (!SHAPE[0].test(t2) || SHAPE[1].test(t2)) continue; }
+      s += 3;
+      if (matWords) { if (!matWords.test(t)) continue; s += 2; }
+      if (grade) { if (t.includes(grade)) s += 4; else s -= 2; }
+      const sizes = sizesOf(t);
+      const two = ['flat', 'plate'].includes(order.shape) && (order.dims || []).length >= 2 && sizes.length >= 2;
+      if (two) { // thickness and width: both must be at least what's needed
+        const n2 = [...order.dims].slice(0, 2).sort((x, y) => x - y), s2 = sizes.slice(0, 2).sort((x, y) => x - y);
+        if (s2[0] + 0.0005 < n2[0] || s2[1] + 0.0005 < n2[1]) continue; s += 3 - Math.min(2, ((s2[0] - n2[0]) + (s2[1] - n2[1])) * 4);
+      } else if (need && sizes.length) { const fit = sizes.filter(x => x + 0.0005 >= need); if (fit.length) s += 3 - Math.min(2, (Math.min(...fit) - need) * 4); else continue; }
+      if (/sale|clearance|remnant|drop|scrap/.test(t)) s -= 1;
+      if (/glass|\bgf\b|filled|blend|\baf\b|ptfe|moly|\bmds\b|uv-stab|527uv/.test(t) && !/glass|fill|blend|af|ptfe|moly|mds|uv/.test(grade)) s -= 3;
+      const prev = seen.get(href); if (!prev || s > prev.score) seen.set(href, { a, score: s, text: t.slice(0, 140) });
+    }
+    let list = [...seen.values()].sort((x, y) => y.score - x.score);
+    if (!list.length || list[0].score < 5) {
+      // pass 2: the site's own menu (often hidden until hovered) names category pages like "Aluminum Round Bar - 6061"
+      const menu = new Map();
+      for (const a of document.querySelectorAll('a[href]')) {
+        let u; try { u = new URL(a.href); } catch (e) { continue; } if (u.hostname !== host) continue;
+        const t = (a.textContent + ' ' + (a.title || '')).replace(/\s+/g, ' ').trim().toLowerCase(); if (t.length < 4 || t.length > 120) continue;
+        { const t2 = combo(t); if (!SHAPE[0].test(t2) || SHAPE[1].test(t2)) continue; } let s = 3;
+        if (matWords) { if (!matWords.test(t)) continue; s += 2; }
+        if (grade) { if (t.includes(grade)) s += 4; else if (/\b\d{3,4}\b/.test(t)) continue; }
+        const href = u.href.split('#')[0]; const prev = menu.get(href); if (!prev || s > prev.score) menu.set(href, { a, score: s, text: t });
+      }
+      const m = [...menu.values()].sort((x, y) => y.score - x.score); if (m.length && m[0].score >= 5) list = m;
+    }
+    return list.length && list[0].score >= 5 ? list[0] : null;
+  }
 
   // ---------- per-vendor fillers ----------
   const H = location.hostname.replace(/^www\./, '');
@@ -138,9 +220,18 @@
       const c = await waitFor(() => $('select[name="options[Cut Length]"]')); if (!c) return [false, 'cut length list not found.'];
       const p = split(len, 1 / 16); if (p.wholeIn > 96 || p.L > 96) return [false, 'pieces longer than 96" are not sold here.'];
       let whole = p.wholeIn, fr = p.fracIn; if (whole < 1) { whole = 1; fr = 0; }
-      setVal(c, whole + '"'); const f = $('select[name="properties[Additional Cut Length Fraction]"]'); if (f) setVal(f, '+' + (fr ? fracText(fr) : '0') + '"');
-      setVal($('input[name=quantity]'), qty);
-      return [true, lenTxt(p.L) + ' × ' + qty + ' filled in.'];
+      setVal(c, whole + '"');
+      // picking a length switches the variant and redraws the form, so set fraction and quantity after it settles, and check
+      for (let t = 0; t < 4; t++) {
+        await sleep(1200);
+        const f = $('select[name="properties[Additional Cut Length Fraction]"]'); if (f) setVal(f, '+' + (fr ? fracText(fr) : '0') + '"');
+        const q = $$('input[name=quantity]').find(vis); if (q) setVal(q, qty);
+        await sleep(800);
+        const q2 = $$('input[name=quantity]').find(vis), c2 = $('select[name="options[Cut Length]"]');
+        if (q2 && +q2.value === qty && c2 && c2.value === whole + '"') return [true, lenTxt(p.L) + ' × ' + qty + ' filled in.'];
+        if (c2 && c2.value !== whole + '"') setVal(c2, whole + '"');
+      }
+      return [false, 'the quantity did not stay set. Enter ' + qty + ' pieces.'];
     },
     'coremarkmetals.com': async () => {
       const s = await waitFor(() => $('#attr1')); if (!s) return [false, 'size list not found.'];
@@ -164,13 +255,26 @@
       const s = await waitFor(() => $('select[name=kitoptionpk]')); if (!s) return [false, 'size list not found.'];
       const t = pickSelect(s, need); if (!t) return [false, 'no size on this page is big enough.'];
       const ft = Math.ceil(totalIn / 12 - 1e-9); setVal($('input[name=qty]'), ft);
-      const btn = $('#recalculateBtn'); order.done = true; sessionStorage.setItem(KEY, JSON.stringify(order)); if (btn) btn.click();
+      const btn = $('#recalculateBtn'); const m = t + ', ' + ft + ' ft total (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + '; note the cut list at checkout). Check it before you buy.'; order.done = true; order.ok = true; order.msg = 'Material Finder: ' + m; order.doneAt = Date.now(); order.shown = false; sessionStorage.setItem(KEY, JSON.stringify(order)); if (btn) btn.click();
       return [true, t + ', ' + ft + ' ft total (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + '; note the cut list at checkout).'];
     },
     'professionalplastics.com': async () => {
-      const q = await waitFor(() => $$('input[id^=calc][id$=_qty]').find(vis)); if (!q) return [false, 'quantity box not found.'];
-      const ft = Math.ceil(totalIn / 12 - 1e-9); setVal(q, ft);
-      return [true, ft + ' ft total entered (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + ').'];
+      // one product page holds several calculators (sheet, rod per ft, tube); open the one for this shape
+      const qs = await waitFor(() => { const q = $$('input[id^=calc][id$=_qty]'); return q.length && q; }); if (!qs) return [false, 'quantity box not found.'];
+      const calcs = qs.map(q => { const id = q.id.replace(/_qty$/, ''); const sizeSel = $('select[name="' + id + '_thickness"]') || $$('select[name^="' + id + '_"]')[0];
+        const txt = sizeSel ? [...sizeSel.options].map(o => o.text).join(' ') : ''; return { id, q, sizeSel, txt }; });
+      const want = { round: /\bDIA\b/i, tube: /\bO\.?D\b|\bI\.?D\b/i, square: /\bSQ|SQUARE/i, plate: /THICK/i, flat: /THICK|\bX\b/i }[order.shape] || /./;
+      const c = calcs.find(x => want.test(x.txt) && !(order.shape === 'round' && /THICK/i.test(x.txt))) || calcs.find(x => vis(x.q));
+      if (!c || !c.sizeSel) return [false, 'no calculator for this shape on the page.'];
+      const btn = $$('button,a').find(b => (b.getAttribute('onclick') || b.getAttribute('href') || '').includes("showCalc('" + c.id + "')"));
+      if (btn) btn.click(); else if (typeof window.showCalc === 'function') { try { window.hideAllCalc && window.hideAllCalc(); window.showCalc(c.id); } catch (e) {} }
+      await sleep(500);
+      const size = pickSelect(c.sizeSel, need.slice(0, 1)); if (!size) return [false, 'no size on this page is big enough.'];
+      const type = $('select[name="' + c.id + '_type"]'); if (type && !type.value) { const o = [...type.options].find(o => o.value && !/select/i.test(o.text)); if (o) setVal(type, o.value); }
+      await sleep(300);
+      const perFt = /per ft|DIA|O\.?D/i.test((btn ? btn.textContent : '') + ' ' + c.txt);
+      const ft = Math.ceil(totalIn / 12 - 1e-9); setVal(c.q, perFt ? ft : qty);
+      return [true, size + ', ' + (perFt ? ft + ' ft total (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + '; they sell rod by the foot)' : 'qty ' + qty) + '.'];
     },
     'ryerson.com': async () => {
       const u = await waitFor(() => $('#quantity-uom-dropdown-uom')); if (!u) return [false, 'quantity box not found. Open the exact size product page.'];
@@ -245,8 +349,21 @@
     },
     'noxmetals.com': async () => {
       const L = await waitFor(() => $$('input[id$="-length"]').find(vis)); if (!L) return [false, 'length box not found.'];
-      const l = up(len, 1 / 16); setVal(L, l.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')); setVal($$('input[id^="quantity-"]').find(vis), qty);
-      return [true, lenTxt(l) + ' × ' + qty + ' filled in.'];
+      // size pickers are dropdown buttons (diameter/thickness, width); open each and pick the smallest size that is big enough
+      const choose = async (btn, want) => {
+        btn.click(); const opts = await waitFor(() => { const o = $$('[role=option]').filter(vis); return o.length && o; }, 4000); if (!opts) return null;
+        const best = bestOption(opts, o => o.textContent, [want]); if (!best) { btn.click(); return null; }
+        ['pointerdown', 'pointerup'].forEach(t => best.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerType: 'mouse', button: 0 }))); best.click();
+        await sleep(600); return best.textContent.trim();
+      };
+      const picked = [];
+      const tb = $$('button[role=combobox]').find(b => /-(thickness|diameter)$/.test(b.id));
+      if (tb && need[0]) { const r = await choose(tb, need[0]); if (!r) return [false, 'no size on this page is big enough.']; picked.push(r); }
+      const wb = $$('button[role=combobox]').find(b => /-width$/.test(b.id)), wi = $$('input[id$="-width"]').find(vis);
+      if (need[1] && wb) { const r = await choose(wb, need[1]); if (r) picked.push(r); } else if (need[1] && wi) { setVal(wi, need[1]); picked.push(need[1] + ' in wide'); }
+      const l = up(len, 1 / 16); setVal($$('input[id$="-length"]').find(vis), l.toFixed(4).replace(/0+$/, '').replace(/\.$/, ''));
+      setVal($$('input[id$="-quantity"],input[id^="quantity-"]').find(vis), qty);
+      return [true, (picked.length ? picked.join(' × ') + ', ' : '') + lenTxt(l) + ' × ' + qty + ' filled in.'];
     }
   };
   // general fallback for any other page: find boxes labeled length / quantity
@@ -260,16 +377,29 @@
     const l = up(len, 1 / 16); if (L) setVal(L, l.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')); if (Q) setVal(Q, qty);
     return [true, (L ? 'length ' + lenTxt(l) : '') + (L && Q ? ' and ' : '') + (Q ? 'qty ' + qty : '') + ' filled in.'];
   }
-  // links that open a vendor's search page carry search:1. Keep the order until he clicks into a size.
-  const onSearch = () => /search|keyword=|searchtext=|searchterm=|[?&]s=/i.test(location.pathname + location.search);
+  // a page that already has the vendor's size/length boxes: fill it. Otherwise pick the product and go there.
+  const PRODUCT = { 'onlinemetals.com': 'input[name=productLengthCustomCut]', 'metalsdepot.com': 'select.length-select', 'midweststeelsupply.com': '#optionSel',
+    'speedymetals.com': 'input[name=Length]', 'allmetalsinc.com': 'select[name="options[Cut Length]"]', 'coremarkmetals.com': '#attr1', 'metalsupermarkets.com': '#aDiamension',
+    'interstateplastics.com': 'select[name=kitoptionpk]', 'professionalplastics.com': 'input[id^=calc][id$=_qty]', 'ryerson.com': '#quantity-uom-dropdown-uom', 'noxmetals.com': 'input[id$="-length"]' };
+  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {} };
+  const what = () => [order.grade, String(order.mat || '').toLowerCase(), { round: 'round bar', square: 'square bar', flat: 'flat bar', plate: 'plate', tube: 'round tube', sqtube: 'square tube', angle: 'angle' }[order.shape]].filter(Boolean).join(' ') + (need.length ? ' at ' + need.map(lenTxt).join(' × ') + ' or bigger' : '');
   async function run() {
-    if (order.search && onSearch()) { banner(true, 'click the size you want. Your length and quantity fill in on that page.'); return; }
     const key = Object.keys(sites).find(k => H === k || H.endsWith('.' + k));
-    try {
-      const [ok, msg] = await (key ? sites[key]() : generic());
-      if (!ok && order.search) { banner(true, 'open the exact size you want and the helper fills it in there.'); return; } // not a product page yet: keep waiting
-      finish(ok, msg);
+    if (key !== 'mcmaster.com' && PRODUCT[key] !== undefined || !key) {
+      const sel = PRODUCT[key];
+      // search and list pages can carry buy boxes too (Metals Depot), so never treat a search address as the product page
+      const searchy = /\/search|search\.(php|aspx|cfm)|searchsuper|search-results|productlist\.php|[?&](s|q|keyword|searchtext|string|terms|searchterm)=/i.test(location.pathname + location.search);
+      const isProduct = sel && !(order.search && searchy) ? await waitFor(() => $(sel), order.search ? 5000 : 15000) : null;
+      if (!isProduct && order.search) {
+        order.hops = (order.hops || 0) + 1; save();
+        if (order.hops > 4) { finish(false, 'could not find ' + what() + ' on this site. Pick it by hand; the helper fills it in once you open the product.'); return; }
+        const pick = await waitFor(() => mfPick(order), 8000);
+        if (pick) { banner(true, 'opening ' + pick.text.slice(0, 80) + '…'); setTimeout(() => location.assign(pick.a.href), 700); return; }
+        order.done = true; save();
+        banner(true, 'this site does not list ' + what() + '. Try another vendor, or pick a size by hand here.'); return;
+      }
     }
+    try { const [ok, msg] = await (key ? sites[key]() : generic()); finish(ok, msg); }
     catch (e) { finish(false, 'something on this page changed (' + (e && e.message || e) + '). Enter ' + qty + ' × ' + lenTxt(up(len, 1 / 16)) + '.'); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(run, 800)); else setTimeout(run, 800);
