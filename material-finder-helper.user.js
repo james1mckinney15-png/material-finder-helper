@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.5.4
+// @version      1.5.5
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -57,7 +57,7 @@
     window.addEventListener('message', e => {
       const d = e.data; if (!d || d.mfHelper) return;
       if (d.mf === 'hello') hello();
-      if (d.mf === 'prices' && Array.isArray(d.jobs)) gather(String(d.reqId), d.jobs.filter(j => j && okUrl(j.url)).slice(0, 20));
+      if (d.mf === 'prices' && Array.isArray(d.jobs)) gather(String(d.reqId), d.jobs.filter(j => j && okUrl(j.url)).slice(0, 80));
     });
     function gather(reqId, jobs) {
       // McMaster and Metal Supermarkets only price with their page on screen: open those in front, one at a time,
@@ -220,7 +220,8 @@
     return out.sort((a, b) => a.total - b.total);
   }
   function readPriceFull() {
-    if (knownPrice) { const m = order.mc || {}; return { total: knownPrice, each: r2(knownPrice / qty), label: (m.bars ? m.bars + ' × ' + ftOf(m.ft * 12) + ' sticks, you cut' : 'Stock lengths') }; }
+    if (knownPrice) { const m = order.mc || {}; return { total: knownPrice, each: r2(knownPrice / qty), label: (m.bars ? m.bars + ' × ' + ftOf(m.ft * 12) + ' sticks, you cut' : 'Stock lengths'),
+      opts: (m.byFt || []).map(x => ({ how: 'sticks', label: x.bars + ' × ' + ftOf(x.ft * 12) + ' sticks, you cut', total: x.cost, each: r2(x.cost / qty), est: false, L: x.ft * 12, n: x.bars })) }; }
     const k = Object.keys(PRICE).find(d => location.hostname === d || location.hostname.endsWith('.' + d));
     // report prices as they are: cut to size first (what was filled in), then this vendor's best full-stick price
     if (k) { try { const p = PRICE[k](); const o = optionsOf(p); if (!o.length) return null;
@@ -575,7 +576,7 @@
       // at many times the price of plain bar, so plain rows win whenever one fits; otherwise say what it is.
       const PREMIUM = /mirror|brushed|matte|polish|precision|ground|tight|ultra|super/i;
       const heads = $$('h2,h3');
-      let bestRow = null;
+      let bestRow = null; const byFt = {};
       for (const tbl of $$('table')) {
         const head = tbl.tHead ? tbl.tHead.innerText.replace(/\s+/g, ' ') : '';
         const fam = (heads.filter(x => x.compareDocumentPosition(tbl) & 4).pop() || {}).innerText || ''; let label = '';
@@ -590,15 +591,18 @@
           const prices = cells.slice(pi + 1).filter(c => /^\$?[\d,]+\.\d\d$|^—$/.test(c)).map(c => c === '—' ? null : +c.replace(/[$,]/g, ''));
           if (pi < 0 || prices.length !== lens.length) continue;
           lens.forEach((ft, i) => {
-            if (prices[i] == null || (order.stickFt && Math.abs(ft - order.stickFt) > 1e-6)) return; const per = Math.floor((ft * 12 - 0.125) / len); if (per < 1) return;
+            if (prices[i] == null) return; const per = Math.floor((ft * 12 - 0.125) / len); if (per < 1) return;
             const bars = Math.ceil(qty / per), cost = bars * prices[i];
+            // every length's best part, so the app can switch lengths without checking again
+            const bf = byFt[ft]; if (!bf || (premium !== bf.premium ? !premium : cost < bf.cost - 0.005)) byFt[ft] = { ft, per, bars, cost, premium };
+            if (order.stickFt && Math.abs(ft - order.stickFt) > 1e-6) return;
             const better = !bestRow || (premium !== bestRow.premium ? !premium : cost < bestRow.cost - 0.005);
             if (better) bestRow = { part: a.textContent.trim(), ft, per, bars, cost, premium, finish: label || fam.trim() };
           });
         }
       }
       if (!bestRow) return [false, 'no McMaster ' + (order.stickFt ? order.stickFt + ' ft ' : '') + 'bar fits ' + qty + ' × ' + lenTxt(len) + ' with these filters. Pick the part by hand.'];
-      order.mc = bestRow; save();
+      order.mc = Object.assign(bestRow, { byFt: Object.values(byFt).map(x => ({ ft: x.ft, bars: x.bars, cost: Math.round(x.cost * 100) / 100 })) }); save();
       return go('/' + bestRow.part + '/');
     },
     'noxmetals.com': async () => {
