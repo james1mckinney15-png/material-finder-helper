@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.2
+// @version      1.4.3
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -63,14 +63,20 @@
       const queue = jobs.slice(); let active = 0;
       const next = () => { while (active < 3 && queue.length) start(queue.shift()); };
       const start = job => {
-        const key = 'mfres:' + reqId + ':' + job.key; if (running.has(key)) return next(); running.add(key); active++; let finished = false, lid = null, tab = null;
-        try { GM_deleteValue(key); } catch (e) {}
-        post({ mf: 'price', reqId, key: job.key, result: { status: 'working' } });
-        const done = res => { if (finished) return; finished = true; try { if (lid != null) GM_removeValueChangeListener(lid); } catch (e) {} try { tab && tab.close(); } catch (e) {} try { GM_deleteValue(key); } catch (e) {}
+        const key = 'mfres:' + reqId + ':' + job.key, runKey = 'mfrun:' + reqId + ':' + job.key;
+        if (running.has(key)) return; running.add(key); active++;
+        let finished = false, lid = null, tab = null;
+        const done = res => { if (finished) return; finished = true; try { if (lid != null) GM_removeValueChangeListener(lid); } catch (e) {} try { tab && tab.close(); } catch (e) {} try { GM_deleteValue(runKey); } catch (e) {}
           running.delete(key); post({ mf: 'price', reqId, key: job.key, result: res }); active--; next(); };
-        lid = GM_addValueChangeListener(key, (k, o, n, remote) => { if (n && n.status && n.status !== 'working') done(n); });
-        try { tab = GM_openInTab(job.url, { active: false, insert: true, setParent: true }); } catch (e) { done({ status: 'fail', text: 'Could not open a tab.' }); return; }
-        setTimeout(() => done({ status: 'timeout' }), 150000);
+        // results and running tabs are kept in Tampermonkey storage, so a reloaded Material Shopper picks them up instead of starting over
+        let prev = null, began = 0; try { prev = GM_getValue(key, null); began = +GM_getValue(runKey, 0) || 0;
+          if (GM_getValue('mfjob:' + reqId + ':' + job.key, '') !== job.url) { prev = null; began = 0; GM_deleteValue(key); GM_setValue('mfjob:' + reqId + ':' + job.key, job.url); } } catch (e) {} // options changed: check again
+        if (prev && prev.status && prev.status !== 'working') { done(prev); return; }
+        post({ mf: 'price', reqId, key: job.key, result: { status: 'working' } });
+        lid = GM_addValueChangeListener(key, (k, o, n) => { if (n && n.status && n.status !== 'working') done(n); });
+        const left = began && Date.now() - began < 150000 ? 150000 - (Date.now() - began) : 0;
+        if (!left) { try { GM_setValue(runKey, Date.now()); tab = GM_openInTab(job.url, { active: false, insert: true, setParent: true }); } catch (e) { done({ status: 'fail', text: 'Could not open a tab.' }); return; } }
+        setTimeout(() => done({ status: 'timeout' }), left || 150000);
       };
       next();
     }
