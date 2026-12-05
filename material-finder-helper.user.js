@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.6
+// @version      1.4.7
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -172,7 +172,8 @@
   let knownPrice = null;               // set by a filler that computes the price itself (McMaster)
   // What each vendor's page shows, checked Dec 5 2026. Every reader returns the total for the whole order and the price per piece.
   const money1 = s => { const m = String(s || '').match(/\$\s*([\d,]+\.\d{2})/); return m ? +m[1].replace(/,/g, '') : null; };
-  const pageText = () => document.body.innerText.replace(/[ \t\u00a0\u2009\u202f]+/g, ' ');
+  // visible text first; the raw page text after it, since background tabs sometimes skip drawing parts of the page
+  const pageText = () => (document.body.innerText + '\n' + document.body.textContent).replace(/[ \t\u00a0\u2009\u202f]+/g, ' ');
   const PRICE = {
     'onlinemetals.com': () => { const t = pageText(); const m = t.match(/\$\s*([\d,]+\.\d\d)\s*\$\s*([\d,]+\.\d\d)\s*ea\./); if (!m) return null;
       const sticks = [...t.matchAll(/(\d+)" \(\d+ ft\)\s*\$\s*([\d,]+\.\d\d)/g)].map(x => ({ L: +x[1], price: +x[2].replace(/,/g, '') }));
@@ -190,7 +191,7 @@
       const total = +tot[1].replace(/,/g, ''), each = ea ? +ea[1].replace(/,/g, '') : null; if (each && Math.abs(total - each) < 0.005 && qty > 1) return null;
       const sticks = [...t.matchAll(/(\d+)\s*[″"]\s*\n?\s*\$\s*([\d,]+\.\d\d)/g)].map(x => ({ L: +x[1], price: +x[2].replace(/,/g, '') })).filter(x => x.L >= 24);
       return { total, each, sticks, note: total < 180 ? 'Billed at their $180 minimum.' : '' }; },
-    'metalsdepot.com': () => { const box = $('#custom-cut-modal'); const e = box && [...box.querySelectorAll('*')].map(x => x.childElementCount ? '' : x.textContent).join(' ').match(/\$\s*([\d,]+\.\d\d)\s*ea\./); if (!e) return null; const each = +e[1].replace(/,/g, ''); if (!each) return null; return { total: Math.round(each * qty * 100) / 100, each }; },
+    'metalsdepot.com': () => { const box = $('#custom-cut-modal'); const e = box && (box.innerText + ' ' + box.textContent).replace(/\s+/g, ' ').match(/\$\s*([\d,]+\.\d\d)\s*ea\./); if (!e) return null; const each = +e[1].replace(/,/g, ''); if (!each) return null; return { total: Math.round(each * qty * 100) / 100, each }; },
     'metalsupermarkets.com': () => { const m = pageText().match(/USD\s*\$\s*([\d,]+\.\d\d)/); if (!m) return null; const total = +m[1].replace(/,/g, ''); if (!total) return null; return { total, each: Math.round(total / qty * 100) / 100 }; }
   };
   // Every way this vendor can fill the order, cheapest first: cut to size, or full stock lengths you cut yourself.
@@ -231,7 +232,7 @@
   async function report(res) {
     if (!ticket) return;
     if (order.mc) res.stickFt = order.mc.ft;
-    if (res.status === 'ok') { let p = null; for (let i = 0; i < 10 && !(p && p.total); i++) { await sleep(1000); p = readPriceFull(); }
+    if (res.status === 'ok') { let p = null; for (let i = 0; i < 20 && !(p && p.total); i++) { await sleep(1000); p = readPriceFull(); }
       if (p && p.total) { res.price = p.total; res.each = p.each || r2(p.total / qty); if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.label) res.label = p.label; if (p.others && p.others.length) res.others = p.others; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
     try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {}
     if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500);
@@ -548,6 +549,13 @@
       return go('/' + bestRow.part + '/');
     },
     'noxmetals.com': async () => {
+      // the materials page prices only in the cart; each diameter has a product page that shows the price, so go there
+      if (/^\/materials\//.test(location.pathname)) {
+        const prods = await waitFor(() => { const a = $$('a[href*="/products/"]').filter(a => /-[\d-]+x\d+-inch/.test(a.getAttribute('href'))); return a.length && a; }, 10000);
+        if (prods) { const dia = a => { const m = a.getAttribute('href').match(/-(\d+(?:-\d+)?)x\d+-inch/); return m ? +m[1].replace('-', '.') : 0; };
+          const best = prods.filter(a => dia(a) + 0.0005 >= (need[0] || 0)).sort((x, y) => dia(x) - dia(y))[0];
+          if (best && !(order.price && dia(best) - need[0] > Math.max(0.13, need[0] * 0.15))) { location.assign(new URL(best.getAttribute('href'), location.href).href); return new Promise(() => {}); } }
+      }
       const L = await waitFor(() => $$('input[id$="-length"]').find(vis)); if (!L) return [false, 'length box not found.'];
       // size pickers are dropdown buttons (diameter/thickness, width); open each and pick the smallest size that is big enough
       const choose = async (btn, want) => {
