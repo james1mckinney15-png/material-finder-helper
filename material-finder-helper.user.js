@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.8
+// @version      1.4.9
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -493,7 +493,9 @@
       const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {} };
       const PART = /^\d{4,5}[A-Z]\d{1,4}$/;
       const go = href => { location.assign(new URL(href, location.href).href); return new Promise(() => {}); }; // page reloads; this run ends
-      const ready = await waitFor(() => $$('a[href*="~"]').length > 5 || $$('a').some(a => PART.test(a.textContent.trim())) || $('input[class*=quantityInput]'), order.price ? 50000 : 20000); // background tabs load McMaster slowly
+      const ready = await waitFor(() => $$('a[href*="~"]').length > 5 || $$('a').some(a => PART.test(a.textContent.trim())) || $('input[class*=quantityInput]'), order.price ? (order.mcRetry ? 50000 : 20000) : 20000); // background tabs load McMaster slowly
+      // a price tab that opens hidden can stall on its very first McMaster page; later page loads work, so load it once more
+      if (!ready && order.price && !order.mcRetry) { order.mcRetry = 1; save(); location.assign(location.href); return new Promise(() => {}); }
       if (!ready) return [false, 'the McMaster page did not load its filters.'];
       await sleep(1200);
       const pick = order.mc;
