@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.3.0
+// @version      1.3.1
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -110,6 +110,10 @@
   }
   const lenTxt = L => { const w = Math.floor(L + 1e-9), f = L - w; if (f && Math.abs(f * 16 - Math.round(f * 16)) > 1e-6) return (+L.toFixed(3)) + '"'; return w + (f ? ' ' + fracText(f) : '') + '"'; };
 
+  const FINISH_RE = { 'Hot rolled': /hot[ -]?roll|\bhr\b|hrpo/, 'Hot rolled annealed': /hot[ -]?roll|annealed/, 'Cold finished': /cold[ -]?(finish|drawn|roll)|\bc\.?f\.?\b|\bcd\b|\bcrs\b/, 'Cold drawn': /cold[ -]?(drawn|finish)|\bcd\b/,
+    'Extruded': /extrud/, 'Cast tooling plate': /cast|mic[- ]?6|tooling plate/, 'Centerless ground': /centerless|ground/, 'Precision ground': /precision ground|ground/, 'Turned, ground & polished': /turned|\btgp\b|polished/,
+    'Turned & polished': /turned|polished/, 'Decarb-free': /decarb/, 'Continuous cast': /continuous|cont\.? cast/, 'Compression molded': /compression/, 'Annealed': /anneal/, 'Cast': /\bcast\b/ };
+  const ANY_FINISH = /hot[ -]?roll|cold[ -]?(finish|drawn|roll)|extrud|ground|turned|polished|\bcast\b|decarb|anneal/;
   // ---------- pick the right product on a vendor's search or category page ----------
   function mfPick(order) {
     const SHAPE = {
@@ -163,6 +167,7 @@
         const n2 = [...order.dims].slice(0, 2).sort((x, y) => x - y), s2 = sizes.slice(0, 2).sort((x, y) => x - y);
         if (s2[0] + 0.0005 < n2[0] || s2[1] + 0.0005 < n2[1]) continue; s += 3 - Math.min(2, ((s2[0] - n2[0]) + (s2[1] - n2[1])) * 4);
       } else if (need && sizes.length) { const fit = sizes.filter(x => x + 0.0005 >= need); if (fit.length) s += 3 - Math.min(2, (Math.min(...fit) - need) * 4); else continue; }
+      if (order.finish && FINISH_RE[order.finish]) { if (FINISH_RE[order.finish].test(t)) s += 3; else if (ANY_FINISH.test(t)) s -= 3; }
       if (/sale|clearance|remnant|drop|scrap/.test(t)) s -= 1;
       if (/glass|\bgf\b|filled|blend|\baf\b|ptfe|moly|\bmds\b|uv-stab|527uv/.test(t) && !/glass|fill|blend|af|ptfe|moly|mds|uv/.test(grade)) s -= 3;
       const prev = seen.get(href); if (!prev || s > prev.score) seen.set(href, { a, score: s, text: t.slice(0, 140) });
@@ -357,6 +362,7 @@
         if (m && !applied('material')) return go(m.getAttribute('href'));
       }
       const shapeRe = { round: /^rod$/i, square: /^(square )?bar$/i, flat: /^(rectangular )?bar$/i, plate: /^(plate|sheet)$/i, tube: /^round tube$/i, sqtube: /^(square|rectangular) tube$/i, angle: /angle/i }[order.shape];
+      if (order.finish && FINISH_RE[order.finish] && !applied('fabrication')) { const fb = group('fabrication').find(a => FINISH_RE[order.finish].test(a.textContent.toLowerCase())); if (fb) return go(fb.getAttribute('href')); }
       if (shapeRe && !applied('shape')) { const sh = group('shape').find(a => shapeRe.test(a.textContent.trim())); if (sh) return go(sh.getAttribute('href')); }
       const d = need;
       const steps = { round: [['diameter', d[0]]], square: [['thickness', d[0]], ['width', d[0]]], flat: [['thickness', d[0]], ['width', d[1]]], plate: [['thickness', d[0]]],
