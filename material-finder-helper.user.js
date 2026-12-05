@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.5.3
+// @version      1.5.4
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -215,8 +215,8 @@
     const out = [];
     if (p.total) out.push({ how: 'cut', label: 'Cut to size', total: p.total, each: p.each || r2(p.total / qty), est: !!p.est });
     (p.sticks || []).forEach(s => { const per = Math.floor((s.L - 0.125) / saw); if (per < 1 || !s.price) return; const n = Math.ceil(qty / per);
-      out.push({ how: 'sticks', label: n + ' × ' + ftOf(s.nominal || s.L) + ' sticks, you cut', total: r2(n * s.price), each: r2(n * s.price / qty), est: !!p.est, rem: r2(s.L - per * saw) }); });
-    if (p.stickDeal) out.push({ how: 'sticks', label: p.stickDeal.n + ' × ' + ftOf(p.stickDeal.L) + ' sticks, you cut', total: p.stickDeal.total, each: r2(p.stickDeal.total / qty) });
+      out.push({ how: 'sticks', label: n + ' × ' + ftOf(s.nominal || s.L) + ' sticks, you cut', total: r2(n * s.price), each: r2(n * s.price / qty), est: !!p.est, rem: r2(s.L - per * saw), L: s.nominal || s.L, n }); });
+    if (p.stickDeal) out.push({ how: 'sticks', label: p.stickDeal.n + ' × ' + ftOf(p.stickDeal.L) + ' sticks, you cut', total: p.stickDeal.total, each: r2(p.stickDeal.total / qty), L: p.stickDeal.L, n: p.stickDeal.n });
     return out.sort((a, b) => a.total - b.total);
   }
   function readPriceFull() {
@@ -225,7 +225,8 @@
     // report prices as they are: cut to size first (what was filled in), then this vendor's best full-stick price
     if (k) { try { const p = PRICE[k](); const o = optionsOf(p); if (!o.length) return null;
       const cut = o.find(x => x.how === 'cut'), stick = o.find(x => x.how === 'sticks'), main = cut || stick, other = cut ? stick : null;
-      return { total: main.total, each: main.each, est: main.est, label: main.label, note: p.note || '', others: other ? [{ label: other.label, total: other.total, each: other.each, est: other.est }] : [] }; } catch (e) { return null; } }
+      return { total: main.total, each: main.each, est: main.est, label: main.label, note: p.note || '', others: other ? [{ label: other.label, total: other.total, each: other.each, est: other.est }] : [],
+        opts: o.slice(0, 10).map(x => ({ how: x.how, label: x.label, total: x.total, each: x.each, est: !!x.est, L: x.L || 0, n: x.n || 0 })) }; } catch (e) { return null; } }
     const p = readPrice(); return p ? { total: p, each: null, est: true, note: 'Read from the page; check what it covers.' } : null;
   }
   function readPrice() {
@@ -245,7 +246,7 @@
     if (!ticket) return;
     if (order.mc) res.stickFt = order.mc.ft;
     if (res.status === 'ok') { let p = null; for (let i = 0; i < 20 && !(p && p.total); i++) { await sleep(1000); p = readPriceFull(); }
-      if (p && p.total) { res.price = p.total; res.each = p.each || r2(p.total / qty); if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.label) res.label = p.label; if (p.others && p.others.length) res.others = p.others; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
+      if (p && p.total) { res.price = p.total; res.each = p.each || r2(p.total / qty); if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.label) res.label = p.label; if (p.others && p.others.length) res.others = p.others; if (p.opts && p.opts.length) res.opts = p.opts; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
     if (res.status === 'ok' && !res.price && !ticket.keep) res.status = 'open';
     try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {}
     if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500);
@@ -502,7 +503,7 @@
           let e = a; for (let k = 0; k < 8 && e.parentElement; k++) { const p = e.parentElement; if (new Set($$('a[href^="/store/products/"]', p).map(z => z.getAttribute('href'))).size > 1) break; e = p; }
           return { a, t: e.innerText.replace(/\s+/g, ' ') }; }); };
         const field = (t, f) => { const m = t.match(new RegExp(f + '\\s+([\\d.]+)\\s*IN', 'i')); return m ? +m[1] : null; };
-        const fits = c => { const t = c.t; if (order.grade && !t.toLowerCase().includes('grade ' + String(order.grade).toLowerCase())) return false;
+        const fits = c => { const t = c.t; if (order.grade) { const g = String(order.grade).toLowerCase(); if (!t.toLowerCase().includes(/^grade /.test(g) ? g : 'grade ' + g)) return false; }
           if (order.shape === 'round') { const d = field(t, 'Diameter'); return d != null && d + 0.0005 >= need[0] && d - need[0] < 0.26; }
           if (order.shape === 'square') { const a = field(t, 'Side A') ?? field(t, 'Thickness'); return a != null && a + 0.0005 >= need[0] && a - need[0] < 0.26; }
           if (order.shape === 'flat' || order.shape === 'plate') { const th = field(t, 'Thickness'), w = field(t, 'Width'); return th != null && th + 0.0005 >= need[0] && (!need[1] || (w != null && w + 0.0005 >= need[1])); }
