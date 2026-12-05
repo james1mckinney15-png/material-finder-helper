@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.1
+// @version      1.4.2
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -45,6 +45,8 @@
   // The app asks with postMessage; each vendor opens in a background tab with the order (and a price ticket),
   // fills in as usual, reads the total, and hands it back through Tampermonkey's shared storage.
   if (/(^|\.)claudeusercontent\.com$/.test(location.hostname)) {
+    if (window.__mfBridge) return; window.__mfBridge = true; // one bridge per page, even if the helper is loaded twice
+    const running = new Set();
     // only open tabs on the vendor sites this helper already works on, whatever page asks
     const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|alro|getmetals)\.com$/;
     const okUrl = u => { try { const x = new URL(u); return x.protocol === 'https:' && VENDORS.test(x.hostname); } catch (e) { return false; } };
@@ -61,11 +63,11 @@
       const queue = jobs.slice(); let active = 0;
       const next = () => { while (active < 3 && queue.length) start(queue.shift()); };
       const start = job => {
-        active++; const key = 'mfres:' + reqId + ':' + job.key; let finished = false, lid = null, tab = null;
+        const key = 'mfres:' + reqId + ':' + job.key; if (running.has(key)) return next(); running.add(key); active++; let finished = false, lid = null, tab = null;
         try { GM_deleteValue(key); } catch (e) {}
         post({ mf: 'price', reqId, key: job.key, result: { status: 'working' } });
         const done = res => { if (finished) return; finished = true; try { if (lid != null) GM_removeValueChangeListener(lid); } catch (e) {} try { tab && tab.close(); } catch (e) {} try { GM_deleteValue(key); } catch (e) {}
-          post({ mf: 'price', reqId, key: job.key, result: res }); active--; next(); };
+          running.delete(key); post({ mf: 'price', reqId, key: job.key, result: res }); active--; next(); };
         lid = GM_addValueChangeListener(key, (k, o, n, remote) => { if (n && n.status && n.status !== 'working') done(n); });
         try { tab = GM_openInTab(job.url, { active: false, insert: true, setParent: true }); } catch (e) { done({ status: 'fail', text: 'Could not open a tab.' }); return; }
         setTimeout(() => done({ status: 'timeout' }), 150000);
@@ -224,7 +226,10 @@
       return (best.innerText + ' ' + (a.title || '') + ' ' + [...best.querySelectorAll('img[alt]')].map(i => i.alt).join(' ')).replace(/\s+/g, ' ').toLowerCase(); };
     // sizes in a product title: inch-marked numbers ( 1-1/4", 1.25 in, 1/2 inch ); else the first number before the material word
     const sizesOf = t => {
-      const c = t.replace(/\$\s*[\d,]+(\.\d+)?/g, ' ').replace(/\d+(\.\d+)?\s*%/g, ' ').replace(/(part|item|sku|model)\s*(#|no\.?|number)?\s*:?\s*[\w-]+/g, ' ').replace(/\b\d{3,5}-t\d+\w*|\b(t|h)\d{1,4}\b/g, ' ').replace(/(\d)\s*-\s*(\d+\/\d+)/g, '$1 $2');
+      const c = t.replace(/\$\s*[\d,]+(\.\d+)?/g, ' ').replace(/\d+(\.\d+)?\s*%/g, ' ').replace(/(part|item|sku|model)\s*(#|no\.?|number)?\s*:?\s*[\w-]+/g, ' ').replace(/\b\d{3,5}-t\d+\w*|\b(t|h)\d{1,4}\b/g, ' ').replace(/(\d)\s*-\s*(\d+\/\d+)/g, '$1 $2')
+        .replace(/\[\s*\+\s*\/?\s*-[^\]]*\]/g, ' ').replace(/\d+(\.\d+)?\s*(?:"|”|''|in\b|inch(es)?|ft\.?|feet|')\s*(?:length|long|lg\b|lengths)/g, ' '); // bar lengths are not sizes
+      const mm = [...c.matchAll(/(\d+(?:\.\d+)?)\s*mm\b/g)].map(m => +m[1] / 25.4).filter(x => x > 0 && x < 50);
+      if (mm.length) return mm;
       const marked = [...c.matchAll(/(\d+\s+\d+\/\d+|\d+\/\d+|\d*\.\d+|\d+)\s*(?:"|”|''|in\b|inch)/g)].map(m => nums(m[1])[0]).filter(x => x > 0 && x < 50);
       if (marked.length) return marked;
       const head = c.split(/alumin|stainless|steel|brass|bronze|copper|titanium|acetal|delrin|nylon|uhmw|plastic/)[0];
@@ -236,7 +241,7 @@
     const need = (order.dims || [])[0] || 0;
     const seen = new Map();
     for (const a of links) {
-      const href = a.href.split('#')[0]; const t = cardText(a);
+      const href = a.href.split('#')[0]; if (/\.(jpe?g|png|gif|webp|svg|pdf)(\?|$)/i.test(href)) continue; const t = cardText(a);
       if (t.length < 6 || t.length > 600) continue;
       let s = 0;
       { const t2 = combo(t); if (!SHAPE[0].test(t2) || SHAPE[1].test(t2)) continue; }
@@ -248,7 +253,10 @@
       if (two) { // thickness and width: both must be at least what's needed
         const n2 = [...order.dims].slice(0, 2).sort((x, y) => x - y), s2 = sizes.slice(0, 2).sort((x, y) => x - y);
         if (s2[0] + 0.0005 < n2[0] || s2[1] + 0.0005 < n2[1]) continue; s += 3 - Math.min(2, ((s2[0] - n2[0]) + (s2[1] - n2[1])) * 4);
-      } else if (need && sizes.length) { const fit = sizes.filter(x => x + 0.0005 >= need); if (fit.length) s += 3 - Math.min(2, (Math.min(...fit) - need) * 4); else continue; }
+      } else if (need && sizes.length) { const fit = sizes.filter(x => x + 0.0005 >= need); if (!fit.length) continue; const over = Math.min(...fit) - need;
+        if (order.price && over > Math.max(0.13, need * 0.15)) continue; // a price for a much bigger bar would mislead
+        s += 3 - Math.min(2, over * 4); }
+      if (/\d\s*mm\b|metric/.test(t) && !order.metric) s -= 3;
       if (order.finish && FINISH_RE[order.finish]) { if (FINISH_RE[order.finish].test(t)) s += 3; else if (ANY_FINISH.test(t)) s -= 3; }
       if (/sale|clearance|remnant|drop|scrap/.test(t)) s -= 1;
       if (/glass|\bgf\b|filled|blend|\baf\b|ptfe|moly|\bmds\b|uv-stab|527uv/.test(t) && !/glass|fill|blend|af|ptfe|moly|mds|uv/.test(grade)) s -= 3;
