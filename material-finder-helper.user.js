@@ -116,6 +116,11 @@
       W.requestAnimationFrame = cb => { const id = ++n; let fired = false; const run = t => { if (fired) return; fired = true; timers.delete(id); cb(t); };
         timers.set(id, [realRAF(run), setTimeout(() => run(W.performance.now()), 50)]); return id; };
       W.cancelAnimationFrame = id => { const x = timers.get(id); if (x) { realCancel(x[0]); clearTimeout(x[1]); timers.delete(id); } };
+      // pages that load sections as they scroll into view (McMaster) never load them in a hidden tab: report everything as in view
+      try { const RealIO = W.IntersectionObserver; if (RealIO) { W.IntersectionObserver = function (cb, opts) { const io = new RealIO(cb, opts); const obs = io.observe.bind(io);
+        io.observe = el => { obs(el); setTimeout(() => { try { const r = el.getBoundingClientRect(); cb([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: W.performance.now() }], io); } catch (e) {} }, 60); };
+        return io; }; W.IntersectionObserver.prototype = RealIO.prototype; } } catch (e) {}
+      if (W.requestIdleCallback) { W.requestIdleCallback = (cb) => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 1); }
     };
     try { shim(); } catch (e) {} // works when the helper runs in the page itself
     try { const s = document.createElement('script'); s.textContent = '(' + shim + ')()'; (document.head || document.documentElement).append(s); s.remove(); } catch (e) {} // and when it runs beside it
