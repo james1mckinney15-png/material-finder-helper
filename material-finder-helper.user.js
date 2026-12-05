@@ -172,7 +172,7 @@
   let knownPrice = null;               // set by a filler that computes the price itself (McMaster)
   // What each vendor's page shows, checked Dec 5 2026. Every reader returns the total for the whole order and the price per piece.
   const money1 = s => { const m = String(s || '').match(/\$\s*([\d,]+\.\d{2})/); return m ? +m[1].replace(/,/g, '') : null; };
-  const pageText = () => document.body.innerText.replace(/[ \t]+/g, ' ');
+  const pageText = () => document.body.innerText.replace(/[ \t\u00a0\u2009\u202f]+/g, ' ');
   const PRICE = {
     'onlinemetals.com': () => { const m = pageText().match(/\$\s*([\d,]+\.\d\d)\s*\$\s*([\d,]+\.\d\d)\s*ea\./); return m && { total: +m[1].replace(/,/g, ''), each: +m[2].replace(/,/g, '') }; },
     'midweststeelsupply.com': () => { const t = pageText(); const tot = t.match(/Cut Piece Total\s*\$\s*([\d,]+\.\d\d)/), ea = t.match(/Price Each:\s*\$\s*([\d,]+\.\d\d)/), st = t.match(/Total Stock Price:\s*\$\s*([\d,]+\.\d\d)/), n = t.match(/Consider ordering (\d+) stock size pieces/), L = t.match(/Stock Size:\s*(\d+) inches/);
