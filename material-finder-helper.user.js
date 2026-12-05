@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.5
+// @version      1.4.6
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -209,8 +209,10 @@
   function readPriceFull() {
     if (knownPrice) { const m = order.mc || {}; return { total: knownPrice, each: r2(knownPrice / qty), label: (m.bars ? m.bars + ' × ' + ftOf(m.ft * 12) + ' sticks, you cut' : 'Stock lengths') }; }
     const k = Object.keys(PRICE).find(d => location.hostname === d || location.hostname.endsWith('.' + d));
-    if (k) { try { const p = PRICE[k](); const o = optionsOf(p); if (!o.length) return null; const best = o[0];
-      return { total: best.total, each: best.each, est: best.est, label: best.label, note: p.note || '', others: o.slice(1, 3).map(x => ({ label: x.label, total: x.total, each: x.each, est: x.est })) }; } catch (e) { return null; } }
+    // report prices as they are: cut to size first (what was filled in), then this vendor's best full-stick price
+    if (k) { try { const p = PRICE[k](); const o = optionsOf(p); if (!o.length) return null;
+      const cut = o.find(x => x.how === 'cut'), stick = o.find(x => x.how === 'sticks'), main = cut || stick, other = cut ? stick : null;
+      return { total: main.total, each: main.each, est: main.est, label: main.label, note: p.note || '', others: other ? [{ label: other.label, total: other.total, each: other.each, est: other.est }] : [] }; } catch (e) { return null; } }
     const p = readPrice(); return p ? { total: p, each: null, est: true, note: 'Read from the page; check what it covers.' } : null;
   }
   function readPrice() {
