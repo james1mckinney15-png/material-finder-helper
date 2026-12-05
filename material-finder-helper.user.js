@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.3.1
+// @version      1.4.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -28,11 +28,49 @@
 // @run-at       document-start
 // @updateURL    https://raw.githubusercontent.com/james1mckinney15-png/material-finder-helper/stable/material-finder-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/james1mckinney15-png/material-finder-helper/stable/material-finder-helper.user.js
-// @grant        none
+// @match        https://97984247-726b-46fc-ae9c-5a5ae20dd46f.frame.claudeusercontent.com/*
+// @grant        GM_openInTab
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_deleteValue
+// @grant        GM_addValueChangeListener
+// @grant        GM_removeValueChangeListener
+// @grant        window.close
+// @sandbox      JavaScript
 // ==/UserScript==
 (function () {
   'use strict';
   const KEY = 'mf-order';
+  // ---------- inside Material Shopper (Chrome): gather prices in background tabs ----------
+  // The app asks with postMessage; each vendor opens in a background tab with the order (and a price ticket),
+  // fills in as usual, reads the total, and hands it back through Tampermonkey's shared storage.
+  if (/\.frame\.claudeusercontent\.com$/.test(location.hostname)) {
+    const post = m => window.postMessage(Object.assign({ mfHelper: true }, m), '*');
+    const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
+    const hello = () => post({ mf: 'ready', v: ver });
+    hello(); setTimeout(hello, 1500); setTimeout(hello, 5000);
+    window.addEventListener('message', e => {
+      const d = e.data; if (!d || d.mfHelper) return;
+      if (d.mf === 'hello') hello();
+      if (d.mf === 'prices' && Array.isArray(d.jobs)) gather(String(d.reqId), d.jobs.slice(0, 20));
+    });
+    function gather(reqId, jobs) {
+      const queue = jobs.slice(); let active = 0;
+      const next = () => { while (active < 3 && queue.length) start(queue.shift()); };
+      const start = job => {
+        active++; const key = 'mfres:' + reqId + ':' + job.key; let finished = false, lid = null, tab = null;
+        try { GM_deleteValue(key); } catch (e) {}
+        post({ mf: 'price', reqId, key: job.key, result: { status: 'working' } });
+        const done = res => { if (finished) return; finished = true; try { if (lid != null) GM_removeValueChangeListener(lid); } catch (e) {} try { tab && tab.close(); } catch (e) {} try { GM_deleteValue(key); } catch (e) {}
+          post({ mf: 'price', reqId, key: job.key, result: res }); active--; next(); };
+        lid = GM_addValueChangeListener(key, (k, o, n, remote) => { if (n && n.status && n.status !== 'working') done(n); });
+        try { tab = GM_openInTab(job.url, { active: false, insert: true, setParent: true }); } catch (e) { done({ status: 'fail', text: 'Could not open a tab.' }); return; }
+        setTimeout(() => done({ status: 'timeout' }), 150000);
+      };
+      next();
+    }
+    return;
+  }
   // 1. Read the order from the link (#mf=...) and keep it for this tab, since some sites drop the # part.
   try {
     const m = location.hash.match(/[#&]mf=([^&]+)/);
@@ -95,13 +133,36 @@
 
   // ---------- banner on the vendor page ----------
   function banner(ok, text) {
-    const b = document.createElement('div');
+    const b = document.createElement('div'); b.setAttribute('data-mf-banner', '1');
     b.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;background:' + (ok ? '#15191e' : '#7a1f17') + ';color:#fff;font:14px/1.4 system-ui,sans-serif;padding:12px 40px 12px 14px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3)';
     b.textContent = (ok ? 'Material Shopper: ' : 'Material Shopper could not finish: ') + text;
     const x = document.createElement('button'); x.textContent = '×'; x.style.cssText = 'position:absolute;right:8px;top:6px;background:none;border:0;color:#fff;font-size:20px;cursor:pointer'; x.onclick = () => b.remove(); b.append(x);
     document.body.append(b); setTimeout(() => b.remove(), 20000);
   }
+  // ---------- price ticket: tabs opened by "Get prices" report the total back, then close ----------
+  const ticket = order.price || null; // {r: request id, k: vendor key, keep: leave tab open (testing)}
+  let knownPrice = null;               // set by a filler that computes the price itself (McMaster)
+  function readPrice() {
+    if (knownPrice) return knownPrice;
+    const money = /\$\s*([\d,]+\.\d{2})/; const cands = [];
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n;
+    while ((n = w.nextNode())) {
+      const t = n.nodeValue; if (!money.test(t)) continue; const el = n.parentElement;
+      if (!vis(el) || el.closest('header,nav,footer,[data-mf-banner]')) continue;
+      const box = el.closest('tr,li,p,div') || el; const ctx = (box.innerText || '').slice(0, 200).toLowerCase(); const v = +t.match(money)[1].replace(/,/g, '');
+      let s = 0; if (/total|subtotal|extended|your price/.test(ctx)) s += 3; if (/\beach\b|per |\/ft|\/lb|\/in|\bwas\b|list price|save|shipping|minimum|free|cart \(/.test(ctx)) s -= 2;
+      cands.push({ v, s });
+    }
+    if (!cands.length) return null; cands.sort((a, b) => b.s - a.s || b.v - a.v); return cands[0].v;
+  }
+  async function report(res) {
+    if (!ticket) return;
+    if (res.status === 'ok') { let p = null; for (let i = 0; i < 8 && !p; i++) { await sleep(1000); p = readPrice(); } res.price = p; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
+    try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {}
+    if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500);
+  }
   function finish(ok, text) {
+    report({ status: ok ? 'ok' : 'fail', text });
     const site = location.hostname.replace(/^www\./, '');
     const full = text + (ok ? ' Check it before you buy.' : ' This vendor probably updated their website, so the order helper needs a fix. Tell Claude: "Fix the order helper for ' + site + '." The link still opened the right page.');
     order.done = true; order.ok = ok; order.msg = (ok ? 'Material Shopper: ' : 'Material Shopper could not finish: ') + full; order.doneAt = Date.now(); order.shown = false;
@@ -272,7 +333,7 @@
       const c = calcs.find(x => want.test(x.txt) && !(order.shape === 'round' && /THICK/i.test(x.txt))) || calcs.find(x => vis(x.q));
       if (!c || !c.sizeSel) return [false, 'no calculator for this shape on the page.'];
       const btn = $$('button,a').find(b => (b.getAttribute('onclick') || b.getAttribute('href') || '').includes("showCalc('" + c.id + "')"));
-      if (btn) btn.click(); else if (typeof window.showCalc === 'function') { try { window.hideAllCalc && window.hideAllCalc(); window.showCalc(c.id); } catch (e) {} }
+      if (btn) btn.click(); else { const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window; if (typeof W.showCalc === 'function') { try { W.hideAllCalc && W.hideAllCalc(); W.showCalc(c.id); } catch (e) {} } }
       await sleep(500);
       const size = pickSelect(c.sizeSel, need.slice(0, 1)); if (!size) return [false, 'no size on this page is big enough.'];
       const type = $('select[name="' + c.id + '_type"]'); if (type && !type.value) { const o = [...type.options].find(o => o.value && !/select/i.test(o.text)); if (o) setVal(type, o.value); }
@@ -346,9 +407,10 @@
         const q = await waitFor(() => $$('input[class*=quantityInput]').find(vis), 10000);
         if (!onPart) return go('/' + pick.part + '/');
         if (!q) return [false, 'the quantity box was not found on the part page.'];
-        setVal(q, pick.bars);
+        setVal(q, pick.bars); knownPrice = Math.round(pick.cost * 100) / 100;
         const ftTxt = pick.ft === 0.5 ? '1/2' : String(pick.ft);
-        return [true, pick.part + ': ' + pick.bars + ' × ' + ftTxt + ' ft bars (' + pick.per + ' pieces of ' + lenTxt(len) + ' per bar, ' + pick.per * pick.bars + ' total for your ' + qty + '). About $' + (pick.cost).toFixed(2) + '.'];
+        const fin = pick.premium ? ' Only has ' + pick.finish + ' at this size, which costs more than plain bar.' : (order.finish && pick.finish && !(FINISH_RE[order.finish] || /$^/).test(pick.finish.toLowerCase()) ? ' Finish here: ' + pick.finish + '.' : '');
+        return [true, pick.part + ': ' + pick.bars + ' × ' + ftTxt + ' ft bars (' + pick.per + ' pieces of ' + lenTxt(len) + ' per bar, ' + pick.per * pick.bars + ' total for your ' + qty + '). About $' + (pick.cost).toFixed(2) + '.' + fin];
       }
       // ---- catalog page: apply the next filter ----
       const links = $$('a').filter(a => /^[a-z0-9-]+~/.test(a.getAttribute('href') || ''));
@@ -374,19 +436,27 @@
         if (best) return go(best.getAttribute('href'));
       }
       // ---- product table: pick the cheapest bar length that covers the cut list ----
+      // With no finish picked, McMaster's default list can be all premium stock (mirror polished, ground, tight tolerance)
+      // at many times the price of plain bar, so plain rows win whenever one fits; otherwise say what it is.
+      const PREMIUM = /mirror|brushed|matte|polish|precision|ground|tight|ultra|super/i;
+      const heads = $$('h2,h3');
       let bestRow = null;
       for (const tbl of $$('table')) {
         const head = tbl.tHead ? tbl.tHead.innerText.replace(/\s+/g, ' ') : '';
+        const fam = (heads.filter(x => x.compareDocumentPosition(tbl) & 4).pop() || {}).innerText || ''; let label = '';
         const lens = [...head.matchAll(/(\d+(?:\s+\d+\/\d+|\/\d+)?)\s*ft\.\s*Long/g)].map(m => nums(m[1])[0] || 0.5 * (m[1] === '1/2'));
         if (!lens.length) continue;
         for (const tr of tbl.tBodies ? [...tbl.tBodies].flatMap(b => [...b.rows]) : []) {
-          const a = [...tr.querySelectorAll('a')].find(x => PART.test(x.textContent.trim())); if (!a) continue;
+          const a = [...tr.querySelectorAll('a')].find(x => PART.test(x.textContent.trim()));
+          if (!a) { const t = tr.innerText.replace(/\s+/g, ' ').trim(); if (t) label = t.slice(0, 40); continue; }
+          const finishTxt = (label + ' ' + fam).trim(), premium = !order.finish && PREMIUM.test(finishTxt);
           const prices = [...tr.innerText.matchAll(/\$([\d,]+\.\d\d)/g)].map(m => +m[1].replace(/,/g, ''));
           if (prices.length !== lens.length) continue;
           lens.forEach((ft, i) => {
             const per = Math.floor((ft * 12 - 0.125) / len); if (per < 1) return;
             const bars = Math.ceil(qty / per), cost = bars * prices[i];
-            if (!bestRow || cost < bestRow.cost - 0.005) bestRow = { part: a.textContent.trim(), ft, per, bars, cost };
+            const better = !bestRow || (premium !== bestRow.premium ? !premium : cost < bestRow.cost - 0.005);
+            if (better) bestRow = { part: a.textContent.trim(), ft, per, bars, cost, premium, finish: label || fam.trim() };
           });
         }
       }
@@ -443,6 +513,7 @@
         const pick = await waitFor(() => mfPick(order), 8000);
         if (pick) { banner(true, 'opening ' + pick.text.slice(0, 80) + '…'); setTimeout(() => location.assign(pick.a.href), 700); return; }
         order.done = true; save();
+        report({ status: 'none' });
         banner(true, 'this site does not list ' + what() + '. Try another vendor, or pick a size by hand here.'); return;
       }
     }
