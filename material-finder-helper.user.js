@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.5.0
+// @version      1.5.1
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -60,14 +60,18 @@
       if (d.mf === 'prices' && Array.isArray(d.jobs)) gather(String(d.reqId), d.jobs.filter(j => j && okUrl(j.url)).slice(0, 20));
     });
     function gather(reqId, jobs) {
-      const queue = jobs.slice(); let active = 0;
-      const next = () => { while (active < 3 && queue.length) start(queue.shift()); };
-      const start = job => {
+      // McMaster and Metal Supermarkets only price with their page on screen: open those in front, one at a time,
+      // while the rest price in hidden tabs (3 at a time). Each front tab closes itself when done.
+      const SHOWN = /(^|\.)(mcmaster|metalsupermarkets)\.com$/;
+      const shown = j => { try { return SHOWN.test(new URL(j.url).hostname); } catch (e) { return false; } };
+      const queue = jobs.filter(j => !shown(j)), front = jobs.filter(shown); let active = 0, activeFront = 0;
+      const next = () => { while (active < 3 && queue.length) start(queue.shift(), false); if (activeFront < 1 && front.length) start(front.shift(), true); };
+      const start = (job, inFront) => {
         const key = 'mfres:' + reqId + ':' + job.key, runKey = 'mfrun:' + reqId + ':' + job.key;
-        if (running.has(key)) return; running.add(key); active++;
+        if (running.has(key)) return; running.add(key); if (inFront) activeFront++; else active++;
         let finished = false, lid = null, tab = null;
         const done = res => { if (finished) return; finished = true; try { if (lid != null) GM_removeValueChangeListener(lid); } catch (e) {} try { tab && tab.close(); } catch (e) {} try { GM_deleteValue(runKey); } catch (e) {}
-          running.delete(key); post({ mf: 'price', reqId, key: job.key, result: res }); active--; next();
+          running.delete(key); post({ mf: 'price', reqId, key: job.key, result: res }); if (inFront) activeFront--; else active--; next();
           // no price yet: keep listening for 30 minutes, so opening this vendor by hand fills its price in
           if (!(res && res.status === 'ok' && res.price)) { let late = null; try { late = GM_addValueChangeListener(key, (k, o, n) => { if (n && n.status === 'ok' && n.price) { post({ mf: 'price', reqId, key: job.key, result: n }); try { GM_removeValueChangeListener(late); } catch (e) {} } }); } catch (e) {}
             setTimeout(() => { try { GM_removeValueChangeListener(late); } catch (e) {} }, 30 * 60 * 1000); } };
@@ -78,7 +82,7 @@
         post({ mf: 'price', reqId, key: job.key, result: { status: 'working' } });
         lid = GM_addValueChangeListener(key, (k, o, n) => { if (n && n.status && n.status !== 'working') done(n); });
         const left = began && Date.now() - began < 150000 ? 150000 - (Date.now() - began) : 0;
-        if (!left) { try { GM_setValue(runKey, Date.now()); tab = GM_openInTab(job.url, { active: false, insert: true, setParent: true }); } catch (e) { done({ status: 'fail', text: 'Could not open a tab.' }); return; } }
+        if (!left) { try { GM_setValue(runKey, Date.now()); tab = GM_openInTab(job.url, { active: !!inFront, insert: true, setParent: true }); } catch (e) { done({ status: 'fail', text: 'Could not open a tab.' }); return; } }
         setTimeout(() => done({ status: 'timeout' }), left || 150000);
       };
       next();
