@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.5.2
+// @version      1.5.3
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -267,13 +267,25 @@
     'Centerless ground': /centerless|ground/, 'Precision ground': /precision ground|ground/, 'Turned, ground & polished': /turned|\btg ?& ?p\b|\btgp\b|polished/, 'Turned & polished': /turned|\bt ?& ?p\b|polished/,
     'Polished #4 (brushed)': /#4|brushed/, 'Polished #8 (mirror)': /#8|mirror/, 'Mill finish 2B': /\b2b\b|mill finish/, 'Galvanized': /galvaniz/, 'Chrome plated': /chrome/,
     'Decarb-free': /decarb/, 'Drill rod (ground & polished)': /drill rod|ground ?& ?polished/, 'Oversize flat (machining stock)': /oversize|machining stock|saw ?cut/,
+    'Cold rolled': /cold[ -]?roll|\bcr\b|\bcrs\b/, 'Cold rolled 2D (dull)': /\b2d\b|cold[ -]?roll/, 'Bright annealed (BA)': /bright[ -]?anneal|\bba\b/, 'Peeled': /peel/,
+    'Polished #3': /#3\b/, 'Polished #6': /#6\b/, 'Polished #7': /#7\b/, 'Bead blasted': /bead[ -]?blast/, 'Galvannealed': /galvanneal/, 'Electro-galvanized': /electro[ -]?galv/, 'Galvalume': /galvalume/,
+    'Painted / primed': /paint|primed/, 'Mill finish': /mill finish|\bmf\b/, 'Extruded tube': /extruded tub/, 'Anodized (clear)': /clear anodiz|anodiz[a-z]*[ (]*clear|anodized/, 'Anodized (black)': /black anodiz|anodiz[a-z]*[ (]*black/,
+    'Brushed': /brush/, 'Polished': /polish/, 'Tread plate (diamond)': /tread|diamond plate/, 'Alclad': /alclad/, 'Cold drawn annealed': /cold[ -]?drawn/, 'Saw cut plate': /saw[ -]?cut/,
+    'Sand cast': /sand[ -]?cast/, 'Pickled': /pickl/,
     'Continuous cast': /continuous|cont\.? cast/, 'Centrifugally cast': /centrifug/, 'Compression molded': /compression/, 'Skived': /skived/, 'Annealed': /anneal/, 'Cast': /\bcast\b/ };
-  const ANY_FINISH = /hot[ -]?roll|cold[ -]?(finish|drawn|roll)|extrud|ground|turned|polished|\bcast\b|decarb|pickl|galvaniz|chrome|mirror|brushed|skived|drill rod/;
+  const ANY_FINISH = /hot[ -]?roll|cold[ -]?(finish|drawn|roll)|extrud|ground|turned|polished|\bcast\b|decarb|pickl|galvaniz|galvanneal|galvalume|chrome|mirror|brushed|skived|drill rod|anodiz|peel|bead[ -]?blast|bright[ -]?anneal|tread/;
   // heat-treat condition, as vendor pages word it
   const COND_RE = { 'Annealed (Condition A)': /anneal|cond(ition)?\.? ?a\b/, 'H900': /h ?900/, 'H1025': /h ?1025/, 'H1150': /h ?1150/, 'Hardened & tempered': /harden|heat[ -]?treat|tempered/,
     'As rolled': /as[ -]?rolled/, 'Annealed': /anneal/, 'Normalized': /normaliz/, 'Stress relieved': /stress[ -]?reliev/, 'Pre-hard (quenched & tempered)': /pre[ -]?hard|quench|\bq ?& ?t\b|heat[ -]?treat|harden/,
-    'Soft (annealed)': /soft|anneal|\bo60\b/, 'Half hard': /half[ -]?hard|\bh02\b/, 'Hard': /\bhard\b|\bh04\b/, 'As cast': /as[ -]?cast/, 'Solution treated & aged': /\bsta\b|solution treated|aged/ };
-  const ANY_COND = /anneal|h ?900|h ?1025|h ?1150|harden|normaliz|stress[ -]?reliev|pre[ -]?hard|quench|half[ -]?hard|as[ -]?cast|solution treated/;
+    'Soft (annealed)': /soft|anneal|\bo60\b/, 'Half hard': /half[ -]?hard|\bh02\b/, 'Hard': /\bhard\b|\bh04\b/, 'Quarter hard': /quarter[ -]?hard|1\/4 hard|\bh01\b/,
+    'Three-quarter hard': /three[ -]?quarter[ -]?hard|3\/4 hard|\bh03\b/, 'Extra hard': /extra[ -]?hard|\bh06\b/, 'Spring': /spring|\bh08\b/, '1/4 hard': /1\/4 hard|quarter[ -]?hard/, '1/2 hard': /1\/2 hard|half[ -]?hard/,
+    'Full hard': /full[ -]?hard/, 'H925': /h ?925/, 'H1075': /h ?1075/, 'H1100': /h ?1100/, 'H1150M': /h ?1150 ?m/, 'Spheroidize annealed': /spheroid/, 'Quenched & tempered': /quench|\bq ?& ?t\b/,
+    'Normalized & tempered': /normaliz/, 'Pre-hardened': /pre[ -]?hard|harden/, 'As cast': /as[ -]?cast/, 'Solution treated & aged': /\bsta\b|solution treated|aged/ };
+  const ANY_COND = /anneal|h ?9[02][05]|h ?10[27]5|h ?11[05]0|harden|normaliz|stress[ -]?reliev|pre[ -]?hard|quench|quarter[ -]?hard|half[ -]?hard|full[ -]?hard|extra[ -]?hard|spring|as[ -]?cast|solution treated|spheroid/;
+  // any finish or condition the app adds later still matches, from the words of its name
+  const autoRe = name => { const w = String(name).toLowerCase().replace(/\(.*?\)/g, ' ').split(/[^a-z0-9#\/]+/).filter(x => x.length > 2 || /[#\d]/.test(x)).slice(0, 3);
+    return w.length ? new RegExp(w.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[ -]?\\w*[ -]?')) : null; };
+  const finRe = n => n ? (FINISH_RE[n] || autoRe(n)) : null, condRe = n => n ? (COND_RE[n] || autoRe(n)) : null;
   // ---------- pick the right product on a vendor's search or category page ----------
   function mfPick(order) {
     const SHAPE = {
@@ -333,8 +345,8 @@
         if (order.price && over > Math.max(0.13, need * 0.15)) continue; // a price for a much bigger bar would mislead
         s += 3 - Math.min(2, over * 4); }
       if (/\d\s*mm\b|metric/.test(t) && !order.metric) s -= 3;
-      if (order.finish && FINISH_RE[order.finish]) { if (FINISH_RE[order.finish].test(t)) s += 3; else if (ANY_FINISH.test(t)) s -= 3; }
-      if (order.cond && COND_RE[order.cond]) { if (COND_RE[order.cond].test(t)) s += 2; else if (ANY_COND.test(t)) s -= 2; }
+      if (finRe(order.finish)) { if (finRe(order.finish).test(t)) s += 3; else if (ANY_FINISH.test(t)) s -= 3; }
+      if (condRe(order.cond)) { if (condRe(order.cond).test(t)) s += 2; else if (ANY_COND.test(t)) s -= 2; }
       if (/sale|clearance|remnant|drop|scrap/.test(t)) s -= 1;
       if (/glass|\bgf\b|filled|blend|\baf\b|ptfe|moly|\bmds\b|uv-stab|527uv/.test(t) && !/glass|fill|blend|af|ptfe|moly|mds|uv/.test(grade)) s -= 3;
       const prev = seen.get(href); if (!prev || s > prev.score) seen.set(href, { a, score: s, text: t.slice(0, 140) });
@@ -529,7 +541,7 @@
         if (!q) return [false, 'the quantity box was not found on the part page.'];
         setVal(q, pick.bars); knownPrice = Math.round(pick.cost * 100) / 100;
         const ftTxt = pick.ft === 0.5 ? '1/2' : String(pick.ft);
-        const fin = pick.premium ? ' Only has ' + pick.finish + ' at this size, which costs more than plain bar.' : (order.finish && pick.finish && !(FINISH_RE[order.finish] || /$^/).test(pick.finish.toLowerCase()) ? ' Finish here: ' + pick.finish + '.' : '');
+        const fin = pick.premium ? ' Only has ' + pick.finish + ' at this size, which costs more than plain bar.' : (order.finish && pick.finish && !(finRe(order.finish) || /$^/).test(pick.finish.toLowerCase()) ? ' Finish here: ' + pick.finish + '.' : '');
         return [true, pick.part + ': ' + pick.bars + ' × ' + ftTxt + ' ft bars (' + pick.per + ' pieces of ' + lenTxt(len) + ' per bar, ' + pick.per * pick.bars + ' total for your ' + qty + '). About $' + (pick.cost).toFixed(2) + '.' + fin];
       }
       // ---- catalog page: apply the next filter ----
@@ -545,8 +557,8 @@
       }
       const shapeRe = { round: /^rod$/i, square: /^(square )?bar$/i, flat: /^(rectangular )?bar$/i, plate: /^(plate|sheet)$/i, tube: /^round tube$/i, sqtube: /^(square|rectangular) tube$/i, angle: /angle/i }[order.shape];
       // finish and condition filters McMaster offers: fabrication (hot rolled, cold drawn, annealed, hardened...), mechanical finish (ground, polished, turned), heat treatment
-      if (order.finish && FINISH_RE[order.finish] && !applied('fabrication') && !applied('mechanical-finish')) { const fb = group('fabrication').concat(group('mechanical-finish')).find(a => FINISH_RE[order.finish].test(a.textContent.toLowerCase())); if (fb) return go(fb.getAttribute('href')); }
-      if (order.cond && COND_RE[order.cond] && !applied('heat-treatment')) { const hb = group('heat-treatment').find(a => COND_RE[order.cond].test(a.textContent.toLowerCase())); if (hb) return go(hb.getAttribute('href')); }
+      if (finRe(order.finish) && !applied('fabrication') && !applied('mechanical-finish')) { const fb = group('fabrication').concat(group('mechanical-finish')).find(a => finRe(order.finish).test(a.textContent.toLowerCase())); if (fb) return go(fb.getAttribute('href')); }
+      if (condRe(order.cond) && !applied('heat-treatment')) { const hb = group('heat-treatment').find(a => condRe(order.cond).test(a.textContent.toLowerCase())); if (hb) return go(hb.getAttribute('href')); }
       if (shapeRe && !applied('shape')) { const sh = group('shape').find(a => shapeRe.test(a.textContent.trim())); if (sh) return go(sh.getAttribute('href')); }
       const d = need;
       const steps = { round: [['diameter', d[0]]], square: [['thickness', d[0]], ['width', d[0]]], flat: [['thickness', d[0]], ['width', d[1]]], plate: [['thickness', d[0]]],
