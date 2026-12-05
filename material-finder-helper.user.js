@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.0
+// @version      1.4.1
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -95,6 +95,23 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
   }
   if (!order || order.done || Date.now() - order.at > 30 * 60 * 1000) return; // only within 30 min of opening the link
+  // Price-check tabs open in the background, where Chrome pauses page drawing and many shops wait for the tab to be seen.
+  // Tell the page it is visible and keep its animation frames running so it loads like a normal tab.
+  if (order.price) {
+    const shim = function () {
+      const W = window, D = document; if (W.__mfVisible) return; W.__mfVisible = true;
+      const def = (o, k, v) => { try { Object.defineProperty(o, k, { configurable: true, get: () => v }); } catch (e) {} };
+      def(D, 'hidden', false); def(D, 'visibilityState', 'visible'); def(D, 'webkitHidden', false); def(D, 'webkitVisibilityState', 'visible');
+      try { D.hasFocus = () => true; } catch (e) {}
+      const stop = e => e.stopImmediatePropagation(); W.addEventListener('visibilitychange', stop, true); D.addEventListener('visibilitychange', stop, true);
+      const realRAF = W.requestAnimationFrame.bind(W), realCancel = W.cancelAnimationFrame.bind(W), timers = new Map(); let n = 0;
+      W.requestAnimationFrame = cb => { const id = ++n; let fired = false; const run = t => { if (fired) return; fired = true; timers.delete(id); cb(t); };
+        timers.set(id, [realRAF(run), setTimeout(() => run(W.performance.now()), 50)]); return id; };
+      W.cancelAnimationFrame = id => { const x = timers.get(id); if (x) { realCancel(x[0]); clearTimeout(x[1]); timers.delete(id); } };
+    };
+    try { shim(); } catch (e) {} // works when the helper runs in the page itself
+    try { const s = document.createElement('script'); s.textContent = '(' + shim + ')()'; (document.head || document.documentElement).append(s); s.remove(); } catch (e) {} // and when it runs beside it
+  }
 
   // ---------- helpers ----------
   const sleep = ms => new Promise(r => setTimeout(r, ms));
