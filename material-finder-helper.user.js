@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.5.1
+// @version      1.5.2
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -260,10 +260,20 @@
   }
   const lenTxt = L => { const w = Math.floor(L + 1e-9), f = L - w; if (f && Math.abs(f * 16 - Math.round(f * 16)) > 1e-6) return (+L.toFixed(3)) + '"'; return w + (f ? ' ' + fracText(f) : '') + '"'; };
 
-  const FINISH_RE = { 'Hot rolled': /hot[ -]?roll|\bhr\b|hrpo/, 'Hot rolled annealed': /hot[ -]?roll|annealed/, 'Cold finished': /cold[ -]?(finish|drawn|roll)|\bc\.?f\.?\b|\bcd\b|\bcrs\b/, 'Cold drawn': /cold[ -]?(drawn|finish)|\bcd\b/,
-    'Extruded': /extrud/, 'Cast tooling plate': /cast|mic[- ]?6|tooling plate/, 'Centerless ground': /centerless|ground/, 'Precision ground': /precision ground|ground/, 'Turned, ground & polished': /turned|\btgp\b|polished/,
-    'Turned & polished': /turned|polished/, 'Decarb-free': /decarb/, 'Continuous cast': /continuous|cont\.? cast/, 'Compression molded': /compression/, 'Annealed': /anneal/, 'Cast': /\bcast\b/ };
-  const ANY_FINISH = /hot[ -]?roll|cold[ -]?(finish|drawn|roll)|extrud|ground|turned|polished|\bcast\b|decarb|anneal/;
+  // every finish the app offers, as vendor pages word it
+  const FINISH_RE = { 'Hot rolled': /hot[ -]?roll|\bhr\b|hrpo/, 'Hot rolled annealed': /hot[ -]?roll|annealed/, 'Hot rolled annealed & pickled': /hot[ -]?roll|\bhrap\b|pickl/,
+    'Hot rolled pickled & oiled': /pickled|p ?& ?o\b|\bhrpo\b/, 'Cold finished': /cold[ -]?(finish|drawn|roll)|\bc\.?f\.?\b|\bcd\b|\bcrs\b/, 'Cold drawn': /cold[ -]?(drawn|finish)|\bcd\b/,
+    'Extruded': /extrud/, 'Rolled plate': /rolled plate|\bplate\b/, 'Cast tooling plate': /cast|mic[- ]?6|atp[- ]?5|tooling plate/, 'Precision milled plate': /precision (milled|machined)|milled plate/, 'Drawn tube': /drawn tub/,
+    'Centerless ground': /centerless|ground/, 'Precision ground': /precision ground|ground/, 'Turned, ground & polished': /turned|\btg ?& ?p\b|\btgp\b|polished/, 'Turned & polished': /turned|\bt ?& ?p\b|polished/,
+    'Polished #4 (brushed)': /#4|brushed/, 'Polished #8 (mirror)': /#8|mirror/, 'Mill finish 2B': /\b2b\b|mill finish/, 'Galvanized': /galvaniz/, 'Chrome plated': /chrome/,
+    'Decarb-free': /decarb/, 'Drill rod (ground & polished)': /drill rod|ground ?& ?polished/, 'Oversize flat (machining stock)': /oversize|machining stock|saw ?cut/,
+    'Continuous cast': /continuous|cont\.? cast/, 'Centrifugally cast': /centrifug/, 'Compression molded': /compression/, 'Skived': /skived/, 'Annealed': /anneal/, 'Cast': /\bcast\b/ };
+  const ANY_FINISH = /hot[ -]?roll|cold[ -]?(finish|drawn|roll)|extrud|ground|turned|polished|\bcast\b|decarb|pickl|galvaniz|chrome|mirror|brushed|skived|drill rod/;
+  // heat-treat condition, as vendor pages word it
+  const COND_RE = { 'Annealed (Condition A)': /anneal|cond(ition)?\.? ?a\b/, 'H900': /h ?900/, 'H1025': /h ?1025/, 'H1150': /h ?1150/, 'Hardened & tempered': /harden|heat[ -]?treat|tempered/,
+    'As rolled': /as[ -]?rolled/, 'Annealed': /anneal/, 'Normalized': /normaliz/, 'Stress relieved': /stress[ -]?reliev/, 'Pre-hard (quenched & tempered)': /pre[ -]?hard|quench|\bq ?& ?t\b|heat[ -]?treat|harden/,
+    'Soft (annealed)': /soft|anneal|\bo60\b/, 'Half hard': /half[ -]?hard|\bh02\b/, 'Hard': /\bhard\b|\bh04\b/, 'As cast': /as[ -]?cast/, 'Solution treated & aged': /\bsta\b|solution treated|aged/ };
+  const ANY_COND = /anneal|h ?900|h ?1025|h ?1150|harden|normaliz|stress[ -]?reliev|pre[ -]?hard|quench|half[ -]?hard|as[ -]?cast|solution treated/;
   // ---------- pick the right product on a vendor's search or category page ----------
   function mfPick(order) {
     const SHAPE = {
@@ -324,6 +334,7 @@
         s += 3 - Math.min(2, over * 4); }
       if (/\d\s*mm\b|metric/.test(t) && !order.metric) s -= 3;
       if (order.finish && FINISH_RE[order.finish]) { if (FINISH_RE[order.finish].test(t)) s += 3; else if (ANY_FINISH.test(t)) s -= 3; }
+      if (order.cond && COND_RE[order.cond]) { if (COND_RE[order.cond].test(t)) s += 2; else if (ANY_COND.test(t)) s -= 2; }
       if (/sale|clearance|remnant|drop|scrap/.test(t)) s -= 1;
       if (/glass|\bgf\b|filled|blend|\baf\b|ptfe|moly|\bmds\b|uv-stab|527uv/.test(t) && !/glass|fill|blend|af|ptfe|moly|mds|uv/.test(grade)) s -= 3;
       const prev = seen.get(href); if (!prev || s > prev.score) seen.set(href, { a, score: s, text: t.slice(0, 140) });
@@ -533,7 +544,9 @@
         if (m && !applied('material')) return go(m.getAttribute('href'));
       }
       const shapeRe = { round: /^rod$/i, square: /^(square )?bar$/i, flat: /^(rectangular )?bar$/i, plate: /^(plate|sheet)$/i, tube: /^round tube$/i, sqtube: /^(square|rectangular) tube$/i, angle: /angle/i }[order.shape];
-      if (order.finish && FINISH_RE[order.finish] && !applied('fabrication')) { const fb = group('fabrication').find(a => FINISH_RE[order.finish].test(a.textContent.toLowerCase())); if (fb) return go(fb.getAttribute('href')); }
+      // finish and condition filters McMaster offers: fabrication (hot rolled, cold drawn, annealed, hardened...), mechanical finish (ground, polished, turned), heat treatment
+      if (order.finish && FINISH_RE[order.finish] && !applied('fabrication') && !applied('mechanical-finish')) { const fb = group('fabrication').concat(group('mechanical-finish')).find(a => FINISH_RE[order.finish].test(a.textContent.toLowerCase())); if (fb) return go(fb.getAttribute('href')); }
+      if (order.cond && COND_RE[order.cond] && !applied('heat-treatment')) { const hb = group('heat-treatment').find(a => COND_RE[order.cond].test(a.textContent.toLowerCase())); if (hb) return go(hb.getAttribute('href')); }
       if (shapeRe && !applied('shape')) { const sh = group('shape').find(a => shapeRe.test(a.textContent.trim())); if (sh) return go(sh.getAttribute('href')); }
       const d = need;
       const steps = { round: [['diameter', d[0]]], square: [['thickness', d[0]], ['width', d[0]]], flat: [['thickness', d[0]], ['width', d[1]]], plate: [['thickness', d[0]]],
