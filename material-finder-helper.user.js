@@ -476,7 +476,7 @@
       const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {} };
       const PART = /^\d{4,5}[A-Z]\d{1,4}$/;
       const go = href => { location.assign(new URL(href, location.href).href); return new Promise(() => {}); }; // page reloads; this run ends
-      const ready = await waitFor(() => $$('a[href*="~"]').length > 5 || $$('a').some(a => PART.test(a.textContent.trim())) || $('input[class*=quantityInput]'), 20000);
+      const ready = await waitFor(() => $$('a[href*="~"]').length > 5 || $$('a').some(a => PART.test(a.textContent.trim())) || $('input[class*=quantityInput]'), order.price ? 50000 : 20000); // background tabs load McMaster slowly
       if (!ready) return [false, 'the McMaster page did not load its filters.'];
       await sleep(1200);
       const pick = order.mc;
