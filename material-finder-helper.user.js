@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.7
+// @version      1.4.8
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -348,7 +348,11 @@
       const s = $('select.length-select', row); setVal(s, 'custom_cut');
       const m = await waitFor(() => $$('.modal').find(vis), 8000); if (!m) return [false, 'the cut-to-size box did not open.'];
       const p = split(len, 1 / 8); setVal($('.custom-qty-input', m), qty); setVal($('.custom-len-ft-input', m), p.ft); setVal($('.custom-len-inch-input', m), p.inch);
-      const f = $('.custom-len-fraction-input', m); if (f && p.frac) { const o = [...f.options].find(o => o.text.trim() === fracText(p.frac)); if (o) setVal(f, o.value); }
+      const f = $('.custom-len-fraction-input', m); const fo = f && p.frac ? [...f.options].find(o => o.text.trim() === fracText(p.frac)) : null; if (fo) setVal(f, fo.value);
+      // the box can take the numbers before its price script is listening: wait, and enter them again until a price shows
+      const priced = () => /\$\s*[\d,]+\.\d\d\s*ea\./.test((m.innerText + ' ' + m.textContent).replace(/\s+/g, ' ')) && !/\$\s*0\.00\s*ea\./.test(m.innerText);
+      for (let i = 0; i < 5 && !priced(); i++) { await sleep(1200); if (priced()) break;
+        setVal($('.custom-qty-input', m), qty); setVal($('.custom-len-ft-input', m), p.ft); setVal($('.custom-len-inch-input', m), p.inch); if (fo) setVal(f, fo.value); }
       return [true, (row.innerText.match(/[\d\-\/]+ inch[^\n]*/) || [''])[0].slice(0, 40) + ', ' + qty + ' pcs at ' + p.ft + ' ft ' + p.inch + (p.frac ? ' ' + fracText(p.frac) : '') + ' in filled in.'];
     },
     'midweststeelsupply.com': async () => {
@@ -394,9 +398,17 @@
       const a = await waitFor(() => $('#aDiamension')); if (!a) return [false, 'size filter not found.'];
       const o = bestOption([...a.options].filter(o => o.value !== 'all'), o => o.value, need.slice(0, 1)); if (!o) return [false, 'no size on this page is big enough.'];
       setVal(a, o.value);
-      const L = await waitFor(() => $$('input.pro_length').find(vis), 8000); if (!L) return [false, 'length box not found.'];
-      let row = L; for (let i = 0; i < 8 && row && !$('input[name=sel_quantity]', row); i++) row = row.parentElement;
-      const l = up(len, 1 / 16); setVal(L, l.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')); setVal($('input[name=sel_quantity]', row || document), qty);
+      // picking the size redraws the table, which can wipe numbers typed too early: fill, wait, and fill again until a price shows
+      const l = up(len, 1 / 16); const lt = l.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+      let L = null, row = null, ok = false; await sleep(1500);
+      for (let i = 0; i < 6 && !ok; i++) {
+        L = await waitFor(() => $$('input.pro_length').find(vis), 8000); if (!L) return [false, 'length box not found.'];
+        row = L; for (let j = 0; j < 8 && row && !$('input[name=sel_quantity]', row); j++) row = row.parentElement;
+        const q = $('input[name=sel_quantity]', row || document);
+        if (+L.value !== +lt) setVal(L, lt); if (q && +q.value !== qty) setVal(q, qty);
+        await sleep(1500);
+        const t = (row || document.body).innerText; ok = +L.value === +lt && q && +q.value === qty && /USD\s*\$\s*[1-9][\d,]*\.\d\d/.test(t);
+      }
       return [true, 'size ' + o.value + '", ' + lenTxt(l) + ' × ' + qty + ' filled in.'];
     },
     'interstateplastics.com': async () => {
