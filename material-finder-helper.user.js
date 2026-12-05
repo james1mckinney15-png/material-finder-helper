@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.4
+// @version      1.4.5
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -174,24 +174,43 @@
   const money1 = s => { const m = String(s || '').match(/\$\s*([\d,]+\.\d{2})/); return m ? +m[1].replace(/,/g, '') : null; };
   const pageText = () => document.body.innerText.replace(/[ \t\u00a0\u2009\u202f]+/g, ' ');
   const PRICE = {
-    'onlinemetals.com': () => { const m = pageText().match(/\$\s*([\d,]+\.\d\d)\s*\$\s*([\d,]+\.\d\d)\s*ea\./); return m && { total: +m[1].replace(/,/g, ''), each: +m[2].replace(/,/g, '') }; },
+    'onlinemetals.com': () => { const t = pageText(); const m = t.match(/\$\s*([\d,]+\.\d\d)\s*\$\s*([\d,]+\.\d\d)\s*ea\./); if (!m) return null;
+      const sticks = [...t.matchAll(/(\d+)" \(\d+ ft\)\s*\$\s*([\d,]+\.\d\d)/g)].map(x => ({ L: +x[1], price: +x[2].replace(/,/g, '') }));
+      return { total: +m[1].replace(/,/g, ''), each: +m[2].replace(/,/g, ''), sticks }; },
     'midweststeelsupply.com': () => { const t = pageText(); const tot = t.match(/Cut Piece Total\s*\$\s*([\d,]+\.\d\d)/), ea = t.match(/Price Each:\s*\$\s*([\d,]+\.\d\d)/), st = t.match(/Total Stock Price:\s*\$\s*([\d,]+\.\d\d)/), n = t.match(/Consider ordering (\d+) stock size pieces/), L = t.match(/Stock Size:\s*(\d+) inches/);
       if (!tot) return null; const r = { total: +tot[1].replace(/,/g, ''), each: ea ? +ea[1].replace(/,/g, '') : null };
-      if (st && n && +st[1].replace(/,/g, '') < r.total) r.alt = n[1] + ' full ' + (L ? Math.round(L[1] / 12) + "'" : '') + ' sticks: $' + st[1] + ' (you cut)'; return r; },
+      if (st && n && L) r.stickDeal = { n: +n[1], L: +L[1], total: +st[1].replace(/,/g, '') }; return r; },
     'allmetalsinc.com': () => { const t = pageText(); const base = t.match(/Regular price\s*\$\s*([\d,]+\.\d\d)/); if (!base) return null; let each = +base[1].replace(/,/g, '');
       const tiers = [...t.matchAll(/Buy (\d+)\+/g)].map(m => +m[1]), dp = (t.match(/Discount Price([^\n]*)/) || [])[1]; const dprices = dp ? [...dp.matchAll(/\$\s*([\d,]+\.\d\d)/g)].map(m => +m[1].replace(/,/g, '')) : [];
       tiers.forEach((n, i) => { if (qty >= n && dprices[i]) each = dprices[i]; }); return { total: Math.round(each * qty * 100) / 100, each }; },
     'speedymetals.com': () => { const t = pageText(); const m = t.match(/By the Inch[\s\S]{0,120}?Base Price:\s*\$\s*([\d,]+\.\d\d)/); if (!m) return null; const perIn = +m[1].replace(/,/g, ''), each = Math.round(perIn * up(len, 1 / 16) * 100) / 100;
-      return { total: Math.round(each * qty * 100) / 100, each, est: true, note: 'Speedy lists $' + perIn.toFixed(2) + ' per inch; the exact price and any cut charge show in their cart.' }; },
+      const sticks = [...t.matchAll(/\n(\d+)"\s*\nPlus or Minus ([\d\/ -]+)"[\s\S]{0,40}?Price:\s*\$\s*([\d,]+\.\d\d)/g)].map(x => ({ L: +x[1] - (nums(x[2].replace('-', ' '))[0] || 0), price: +x[3].replace(/,/g, ''), nominal: +x[1] }));
+      return { total: Math.round(each * qty * 100) / 100, each, est: true, sticks, note: 'Speedy lists $' + perIn.toFixed(2) + ' per inch; the exact price and any cut charge show in their cart.' }; },
     'noxmetals.com': () => { const t = pageText(); const tot = t.match(/Regular total\s*\$\s*([\d,]+\.\d\d)/), ea = t.match(/\$\s*([\d,]+\.\d\d)\s*for 1 piece/); if (!tot) return null;
-      const total = +tot[1].replace(/,/g, ''), each = ea ? +ea[1].replace(/,/g, '') : null; if (each && Math.abs(total - each) < 0.005 && qty > 1) return null; return { total, each, note: total < 180 ? 'Billed at their $180 minimum.' : '' }; },
+      const total = +tot[1].replace(/,/g, ''), each = ea ? +ea[1].replace(/,/g, '') : null; if (each && Math.abs(total - each) < 0.005 && qty > 1) return null;
+      const sticks = [...t.matchAll(/(\d+)\s*[″"]\s*\n?\s*\$\s*([\d,]+\.\d\d)/g)].map(x => ({ L: +x[1], price: +x[2].replace(/,/g, '') })).filter(x => x.L >= 24);
+      return { total, each, sticks, note: total < 180 ? 'Billed at their $180 minimum.' : '' }; },
     'metalsdepot.com': () => { const box = $('#custom-cut-modal'); const e = box && [...box.querySelectorAll('*')].map(x => x.childElementCount ? '' : x.textContent).join(' ').match(/\$\s*([\d,]+\.\d\d)\s*ea\./); if (!e) return null; const each = +e[1].replace(/,/g, ''); if (!each) return null; return { total: Math.round(each * qty * 100) / 100, each }; },
     'metalsupermarkets.com': () => { const m = pageText().match(/USD\s*\$\s*([\d,]+\.\d\d)/); if (!m) return null; const total = +m[1].replace(/,/g, ''); if (!total) return null; return { total, each: Math.round(total / qty * 100) / 100 }; }
   };
+  // Every way this vendor can fill the order, cheapest first: cut to size, or full stock lengths you cut yourself.
+  // A stock length only counts if it yields whole pieces after the saw kerf (order.saw = piece + kerf).
+  const saw = +order.saw || len, r2 = x => Math.round(x * 100) / 100;
+  const ftOf = L => (L % 12 ? (Math.round(L / 12 * 10) / 10) : L / 12) + "'";
+  function optionsOf(p) {
+    if (!p) return [];
+    const out = [];
+    if (p.total) out.push({ how: 'cut', label: 'Cut to size', total: p.total, each: p.each || r2(p.total / qty), est: !!p.est });
+    (p.sticks || []).forEach(s => { const per = Math.floor((s.L - 0.125) / saw); if (per < 1 || !s.price) return; const n = Math.ceil(qty / per);
+      out.push({ how: 'sticks', label: n + ' × ' + ftOf(s.nominal || s.L) + ' sticks, you cut', total: r2(n * s.price), each: r2(n * s.price / qty), est: !!p.est, rem: r2(s.L - per * saw) }); });
+    if (p.stickDeal) out.push({ how: 'sticks', label: p.stickDeal.n + ' × ' + ftOf(p.stickDeal.L) + ' sticks, you cut', total: p.stickDeal.total, each: r2(p.stickDeal.total / qty) });
+    return out.sort((a, b) => a.total - b.total);
+  }
   function readPriceFull() {
-    if (knownPrice) return { total: knownPrice, each: Math.round(knownPrice / qty * 100) / 100 };
+    if (knownPrice) { const m = order.mc || {}; return { total: knownPrice, each: r2(knownPrice / qty), label: (m.bars ? m.bars + ' × ' + ftOf(m.ft * 12) + ' sticks, you cut' : 'Stock lengths') }; }
     const k = Object.keys(PRICE).find(d => location.hostname === d || location.hostname.endsWith('.' + d));
-    if (k) { try { return PRICE[k](); } catch (e) { return null; } }
+    if (k) { try { const p = PRICE[k](); const o = optionsOf(p); if (!o.length) return null; const best = o[0];
+      return { total: best.total, each: best.each, est: best.est, label: best.label, note: p.note || '', others: o.slice(1, 3).map(x => ({ label: x.label, total: x.total, each: x.each, est: x.est })) }; } catch (e) { return null; } }
     const p = readPrice(); return p ? { total: p, each: null, est: true, note: 'Read from the page; check what it covers.' } : null;
   }
   function readPrice() {
@@ -211,7 +230,7 @@
     if (!ticket) return;
     if (order.mc) res.stickFt = order.mc.ft;
     if (res.status === 'ok') { let p = null; for (let i = 0; i < 10 && !(p && p.total); i++) { await sleep(1000); p = readPriceFull(); }
-      if (p && p.total) { res.price = p.total; res.each = p.each || Math.round(p.total / qty * 100) / 100; if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.alt) res.alt = p.alt; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
+      if (p && p.total) { res.price = p.total; res.each = p.each || r2(p.total / qty); if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.label) res.label = p.label; if (p.others && p.others.length) res.others = p.others; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
     try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {}
     if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500);
   }
