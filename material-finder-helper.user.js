@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.4.9
+// @version      1.5.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -67,7 +67,10 @@
         if (running.has(key)) return; running.add(key); active++;
         let finished = false, lid = null, tab = null;
         const done = res => { if (finished) return; finished = true; try { if (lid != null) GM_removeValueChangeListener(lid); } catch (e) {} try { tab && tab.close(); } catch (e) {} try { GM_deleteValue(runKey); } catch (e) {}
-          running.delete(key); post({ mf: 'price', reqId, key: job.key, result: res }); active--; next(); };
+          running.delete(key); post({ mf: 'price', reqId, key: job.key, result: res }); active--; next();
+          // no price yet: keep listening for 30 minutes, so opening this vendor by hand fills its price in
+          if (!(res && res.status === 'ok' && res.price)) { let late = null; try { late = GM_addValueChangeListener(key, (k, o, n) => { if (n && n.status === 'ok' && n.price) { post({ mf: 'price', reqId, key: job.key, result: n }); try { GM_removeValueChangeListener(late); } catch (e) {} } }); } catch (e) {}
+            setTimeout(() => { try { GM_removeValueChangeListener(late); } catch (e) {} }, 30 * 60 * 1000); } };
         // results and running tabs are kept in Tampermonkey storage, so a reloaded Material Shopper picks them up instead of starting over
         let prev = null, began = 0; try { prev = GM_getValue(key, null); began = +GM_getValue(runKey, 0) || 0;
           if (GM_getValue('mfjob:' + reqId + ':' + job.key, '') !== job.url) { prev = null; began = 0; GM_deleteValue(key); GM_setValue('mfjob:' + reqId + ':' + job.key, job.url); } } catch (e) {} // options changed: check again
@@ -239,6 +242,7 @@
     if (order.mc) res.stickFt = order.mc.ft;
     if (res.status === 'ok') { let p = null; for (let i = 0; i < 20 && !(p && p.total); i++) { await sleep(1000); p = readPriceFull(); }
       if (p && p.total) { res.price = p.total; res.each = p.each || r2(p.total / qty); if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.label) res.label = p.label; if (p.others && p.others.length) res.others = p.others; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
+    if (res.status === 'ok' && !res.price && !ticket.keep) res.status = 'open';
     try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {}
     if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500);
   }
@@ -493,9 +497,9 @@
       const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {} };
       const PART = /^\d{4,5}[A-Z]\d{1,4}$/;
       const go = href => { location.assign(new URL(href, location.href).href); return new Promise(() => {}); }; // page reloads; this run ends
-      const ready = await waitFor(() => $$('a[href*="~"]').length > 5 || $$('a').some(a => PART.test(a.textContent.trim())) || $('input[class*=quantityInput]'), order.price ? (order.mcRetry ? 50000 : 20000) : 20000); // background tabs load McMaster slowly
+      const ready = await waitFor(() => $$('a[href*="~"]').length > 5 || $$('a').some(a => PART.test(a.textContent.trim())) || $('input[class*=quantityInput]'), order.price && !order.price.keep ? 25000 : 20000); // background tabs load McMaster slowly
       // a price tab that opens hidden can stall on its very first McMaster page; later page loads work, so load it once more
-      if (!ready && order.price && !order.mcRetry) { order.mcRetry = 1; save(); location.assign(location.href); return new Promise(() => {}); }
+      if (!ready && order.price && !order.price.keep) { report({ status: 'open', text: 'McMaster only loads with its page on screen.' }); return new Promise(() => {}); }
       if (!ready) return [false, 'the McMaster page did not load its filters.'];
       await sleep(1200);
       const pick = order.mc;
