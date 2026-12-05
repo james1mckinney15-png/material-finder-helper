@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.5.5
+// @version      1.5.6
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -47,6 +47,16 @@
   if (/(^|\.)claudeusercontent\.com$/.test(location.hostname)) {
     if (window.__mfBridge) return; window.__mfBridge = true; // one bridge per page, even if the helper is loaded twice
     const running = new Set();
+    // Tabs this page opens close with it: each carries this page's id in its order, this page signals "still open"
+    // every 5 s, and on closing it shuts every tab it opened (a vendor tab also closes itself if the signal stops).
+    const BID = Math.random().toString(36).slice(2, 10), mine = new Set();
+    const alive = () => { try { GM_setValue('mfalive:' + BID, Date.now()); } catch (e) {} };
+    alive(); setInterval(alive, 5000);
+    window.addEventListener('pagehide', () => { mine.forEach(t => { try { t.close(); } catch (e) {} }); try { GM_deleteValue('mfalive:' + BID); } catch (e) {} });
+    const stamp = u => { try { const i = u.indexOf('#mf='); if (i < 0) return u;
+        const o = JSON.parse(decodeURIComponent(escape(atob(u.slice(i + 4).replace(/-/g, '+').replace(/_/g, '/'))))); o.own = BID;
+        return u.slice(0, i) + '#mf=' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { return u; } };
+    const openTab = (url, opts) => { const t = GM_openInTab(stamp(url), opts); try { mine.add(t); t.onclose = () => mine.delete(t); } catch (e) {} return t; };
     // only open tabs on the vendor sites this helper already works on, whatever page asks
     const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|alro|getmetals)\.com$/;
     const okUrl = u => { try { const x = new URL(u); return x.protocol === 'https:' && VENDORS.test(x.hostname); } catch (e) { return false; } };
@@ -58,6 +68,8 @@
       const d = e.data; if (!d || d.mfHelper) return;
       if (d.mf === 'hello') hello();
       if (d.mf === 'prices' && Array.isArray(d.jobs)) gather(String(d.reqId), d.jobs.filter(j => j && okUrl(j.url)).slice(0, 80));
+      // an Open button: open the vendor in front, next to this tab; closing it returns here
+      if (d.mf === 'open' && typeof d.url === 'string' && okUrl(d.url)) { try { openTab(d.url, { active: true, insert: true, setParent: true }); } catch (e) {} }
     });
     function gather(reqId, jobs) {
       // McMaster and Metal Supermarkets only price with their page on screen: open those in front, one at a time,
@@ -82,7 +94,7 @@
         post({ mf: 'price', reqId, key: job.key, result: { status: 'working' } });
         lid = GM_addValueChangeListener(key, (k, o, n) => { if (n && n.status && n.status !== 'working') done(n); });
         const left = began && Date.now() - began < 150000 ? 150000 - (Date.now() - began) : 0;
-        if (!left) { try { GM_setValue(runKey, Date.now()); tab = GM_openInTab(job.url, { active: !!inFront, insert: true, setParent: true }); } catch (e) { done({ status: 'fail', text: 'Could not open a tab.' }); return; } }
+        if (!left) { try { GM_setValue(runKey, Date.now()); tab = openTab(job.url, { active: !!inFront, insert: true, setParent: true }); } catch (e) { done({ status: 'fail', text: 'Could not open a tab.' }); return; } }
         setTimeout(() => done({ status: 'timeout' }), left || 150000);
       };
       next();
@@ -103,6 +115,11 @@
   } catch (e) { /* bad link: ignore */ }
   let order = null;
   try { order = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) {}
+  // opened by Material Shopper: close when that page is gone (at once when it closes; after 3 min of no signal if it crashed, since Chrome slows background timers)
+  if (order && order.own) { const own = String(order.own);
+    // closing Material Shopper deletes its signal: that change reaches every tab at once, even background ones
+    try { GM_addValueChangeListener('mfalive:' + own, (k, o, n) => { if (n == null) { try { window.close(); } catch (e) {} } }); } catch (e) {}
+    setInterval(() => { let t = 0; try { t = +GM_getValue('mfalive:' + own, 0) || 0; } catch (e) { return; } if (!t || Date.now() - t > 180000) { try { window.close(); } catch (e) {} } }, 5000); }
   // some vendors reload the page after the helper fills it (Interstate): show the finished note once more
   if (order && order.done && order.msg && !order.shown && Date.now() - (order.doneAt || 0) < 90000) {
     order.shown = true; try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {}
