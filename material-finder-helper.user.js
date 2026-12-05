@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.2.1
+// @version      1.3.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -26,8 +26,8 @@
 // @match        *://getmetals.com/*
 // @match        *://*.getmetals.com/*
 // @run-at       document-start
-// @updateURL    https://raw.githubusercontent.com/james1mckinney15-png/material-finder-helper/main/material-finder-helper.user.js
-// @downloadURL  https://raw.githubusercontent.com/james1mckinney15-png/material-finder-helper/main/material-finder-helper.user.js
+// @updateURL    https://raw.githubusercontent.com/james1mckinney15-png/material-finder-helper/stable/material-finder-helper.user.js
+// @downloadURL  https://raw.githubusercontent.com/james1mckinney15-png/material-finder-helper/stable/material-finder-helper.user.js
 // @grant        none
 // ==/UserScript==
 (function () {
