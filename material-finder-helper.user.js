@@ -867,6 +867,9 @@
       // cheapest first (their own price sort), first two pages
       const su = new URL(cur); su.searchParams.set('sortby', 'price'); su.searchParams.delete('page'); let list = cards(await toolDoc(su.href));
       if (total > list.length && list.length) { try { su.searchParams.set('page', '2'); list = list.concat(cards(await toolDoc(su.href))); } catch (e) {} }
+      // a spec their own filter already guaranteed counts as matched even when the title leaves it out
+      const sp0 = {}; TOOL.specs.forEach(x => { if (used.includes(x.k)) sp0[x.k] = ['dia', 'loc', 'oal', 'shank', 'radius'].includes(x.k) ? numIn(x.v) : x.k === 'flutes' ? +x.v : x.v; });
+      list.forEach(c => Object.keys(sp0).forEach(k => { if (c.specs[k] === undefined) c.specs[k] = sp0[k]; }));
       return { total, used, list: rankTools(list) };
     },
     'grainger.com': async () => {
