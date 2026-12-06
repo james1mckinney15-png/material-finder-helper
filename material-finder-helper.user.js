@@ -888,6 +888,9 @@
         const any = refine(d)[0]; // any filter link carries the filters already applied
         if (dec && isFinite(want) && any) { const u = new URL(any.href); const r = (u.searchParams.get('refinements') || '').split('--').slice(0, -1).concat(dec + ':' + want.toFixed(4)).join('--'); u.searchParams.set('refinements', r);
           const d2 = await toolDoc(u.href); const n2 = +(((d2.body.textContent.match(/([\d,]+) items? returned/) || [])[1] || '0').replace(/,/g, '')); if (n2 > 0) { d = d2; cur = u.href; used.push(sp.k); } } }
+      // a long reach (over 3x the diameter) is a special tool: use their Extended Reach filter, or the cheapest page is all stub tools
+      { const rq = TOOL.specs.find(x => x.k === 'reach'), dq = TOOL.specs.find(x => x.k === 'dia');
+        if (rq && (!dq || numIn(rq.v) > 3 * numIn(dq.v))) { const hit = refine(d).find(f => /^extended reach$/i.test(f.name) && /^yes$/i.test(f.val)); if (hit) { cur = hit.href; d = await toolDoc(cur); } } }
       const total = +(((d.body.textContent.match(/([\d,]+) items? returned/) || [])[1] || '0').replace(/,/g, ''));
       const cards = d => { const seen = new Set(), out = [];
         d.querySelectorAll('a[href^="/product/details/"] img').forEach(im => { const a = im.closest('a'), href = a.getAttribute('href'); if (seen.has(href)) return; seen.add(href);
@@ -903,7 +906,7 @@
       // a spec their own filter already guaranteed counts as matched even when the title leaves it out
       const sp0 = {}; TOOL.specs.forEach(x => { if (used.includes(x.k)) sp0[x.k] = ['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach'].includes(x.k) ? numIn(x.v) : x.k === 'flutes' ? +x.v : x.v; });
       list.forEach(c => Object.keys(sp0).forEach(k => { if (c.specs[k] === undefined) c.specs[k] = sp0[k]; }));
-      if (TOOL.specs.some(x => x.k === 'reach')) for (const c of list.slice(0, 10)) { try { const pd = await toolDoc(c.url); const tx = pd.body.textContent.replace(/\s+/g, ' ');
+      if (TOOL.specs.some(x => x.k === 'reach')) for (const c of list.slice(0, 16)) { try { const pd = await toolDoc(c.url); const tx = pd.body.textContent.replace(/\s+/g, ' ');
         const m = tx.match(/Reach Length \(Inch\):\s*([\d\/. -]*\d)/i) || tx.match(/Length Below Shank \(Inch\):\s*([\d\/. -]*\d)/i); if (m) c.specs.reach = numIn(m[1]); } catch (e) {} }
       return { total, used, list: rankTools(list) };
     },
