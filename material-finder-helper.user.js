@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.6.0
+// @version      1.7.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -236,6 +236,40 @@
     if (p.stickDeal) out.push({ how: 'sticks', label: p.stickDeal.n + ' × ' + ftOf(p.stickDeal.L) + ' sticks, you cut', total: p.stickDeal.total, each: r2(p.stickDeal.total / qty), L: p.stickDeal.L, n: p.stickDeal.n });
     return out.sort((a, b) => a.total - b.total);
   }
+
+  // ---------- deals on the page: quantity price breaks and promotions. Read only: nothing is ever applied here. ----------
+  // Seen Dec 6 2026: Midwest "Buy More and Save! 38 for $3.78 each" under Quantity; All Metals "Buy 3+ / 8+ / 21+" discount table;
+  // Coremark "20% OFF METALS | USE CODE: CYBERMETALS | Valid: 11/30/26 - 12/07/26" bar with an Exclusions tooltip; Speedy "10% OFF" newsletter pop-up.
+  const PROMO = /\d{1,2}\s*%\s*off|\$\s*\d+\s*off|promo|coupon|\bcode\b|free shipping|\bsale\b|holiday|cyber|black friday/i;
+  function dealsOf() {
+    const out = { breaks: [], promos: [] };
+    try {
+      const host = location.hostname.replace(/^www\./, '');
+      if (/midweststeelsupply\.com$/.test(host)) { const q = $('#CWqtyInner'); const m = q && q.textContent.replace(/\s+/g, ' ').match(/(\d+)\s*for\s*\$\s*([\d,]+\.\d\d)\s*each/i); if (m) out.breaks.push({ n: +m[1], each: +m[2].replace(/,/g, '') }); }
+      if (/allmetalsinc\.com$/.test(host)) { const t = document.body.innerText; const tiers = [...new Set([...t.matchAll(/Buy (\d+)\+/g)].map(m => +m[1]))], dp = (t.match(/Discount Price([^\n]*)/) || [])[1];
+        const dps = dp ? [...dp.matchAll(/\$\s*([\d,]+\.\d\d)/g)].map(m => +m[1].replace(/,/g, '')) : []; tiers.forEach((n, i) => { if (dps[i]) out.breaks.push({ n, each: dps[i] }); }); }
+      // promotions: short visible bits of text that talk about a discount, a code or free shipping
+      const bits = []; const seen = new Set();
+      $$('body *').forEach(e => { if (e.children.length > 4 || e.closest('footer,[data-mf-banner],form,select,table')) return; if (!vis(e) && !e.closest('[class*=popup],[class*=offer],[class*=promo],[class*=banner],[class*=modal]')) return; // pop-ups hide the fine print until opened
+        const t = (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim(); if (t.length < 6 || t.length > 300 || !PROMO.test(t) || seen.has(t)) return; seen.add(t);
+        const tip = $$('[data-original-title],[title],[data-tooltip]', e.parentElement || e).map(x => x.getAttribute('data-original-title') || x.getAttribute('data-tooltip') || x.getAttribute('title') || '').find(x => /exclu|valid|applies/i.test(x)) || '';
+        bits.push({ t, tip: tip.replace(/<[^>]+>/g, ' ').replace(/&lt;|&gt;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500) }); });
+      // keep the fullest wording of each offer
+      const keep = bits.filter(b => !bits.some(o => o !== b && o.t.length > b.t.length && o.t.length <= 300 && o.t.includes(b.t))).slice(0, 6);
+      const day = s => { const m = String(s || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (!m) return ''; const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return y + '-' + String(m[1]).padStart(2, '0') + '-' + String(m[2]).padStart(2, '0'); };
+      keep.forEach(({ t, tip }) => { const all = t + ' ' + tip; const p = { text: t.slice(0, 200), tip: tip.slice(0, 400) };
+        const pc = all.match(/(\d{1,2})\s*%\s*off/i); if (pc) p.pct = +pc[1]; const usd = all.match(/\$\s*(\d+)\s*off/i); if (usd) p.off = +usd[1];
+        const cd = t.match(/code[:\s]+([A-Z0-9][A-Z0-9-]{3,20})\b/) || t.match(/code[:\s]+([A-Za-z0-9-]{4,20})\b/i); if (cd && !/^(apply|below|here|at)$/i.test(cd[1])) p.code = cd[1];
+        const v = all.match(/valid:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})\s*(?:[-–]|to|through|thru)\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i); if (v) { p.from = day(v[1]); p.until = day(v[2]); }
+        else { const u = all.match(/(?:through|thru|until|ends|expires)\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i); if (u) p.until = day(u[1]); }
+        const mn = all.match(/(?:orders?|purchases?)\s*(?:of|over|above)\s*\$\s*([\d,]+)/i); if (mn) p.min = +mn[1].replace(/,/g, '');
+        p.reqs = [/newsletter|sign ?up|subscribe|e-?mail list|insider/i.test(t) && 'newsletter sign-up', /\baccount\b|log ?in|register|member|rewards/i.test(t) && 'an account', /survey|review/i.test(t) && 'a survey', /first order|new customers?/i.test(all) && 'first order only', /in-?store/i.test(t) && 'in store only'].filter(Boolean);
+        p.ship = /free shipping/i.test(t); p.holiday = /holiday|cyber|black friday|christmas|xmas|thanksgiving|new year|labor day|memorial day|july 4|fourth of july|independence|veterans|presidents?'? day/i.test(all);
+        p.inPrice = /reflected in (?:the )?(?:online )?pric/i.test(all); p.metalsOnly = /\bmetals?\b/i.test(t) && /material only|off metals/i.test(all); p.zones = /delivery zones?|qualified purchases within/i.test(all);
+        if (p.pct || p.off || p.ship) out.promos.push(p); });
+    } catch (e) {}
+    return out;
+  }
   function readPriceFull() {
     if (knownPrice) { const m = order.mc || {}; return { total: knownPrice, each: r2(knownPrice / qty), label: (m.bars ? m.bars + ' × ' + ftOf(m.ft * 12) + ' sticks, you cut' : 'Stock lengths'),
       opts: (m.byFt || []).map(x => ({ how: 'sticks', label: x.bars + ' × ' + ftOf(x.ft * 12) + ' sticks, you cut', total: x.cost, each: r2(x.cost / qty), est: false, L: x.ft * 12, n: x.bars })) }; }
@@ -243,9 +277,9 @@
     // report prices as they are: cut to size first (what was filled in), then this vendor's best full-stick price
     if (k) { try { const p = PRICE[k](); const o = optionsOf(p); if (!o.length) return null;
       const cut = o.find(x => x.how === 'cut'), stick = o.find(x => x.how === 'sticks'), main = cut || stick, other = cut ? stick : null;
-      return { total: main.total, each: main.each, est: main.est, label: main.label, note: p.note || '', others: other ? [{ label: other.label, total: other.total, each: other.each, est: other.est }] : [],
+      return { total: main.total, each: main.each, est: main.est, label: main.label, note: p.note || '', deals: dealsOf(), others: other ? [{ label: other.label, total: other.total, each: other.each, est: other.est }] : [],
         opts: o.slice(0, 10).map(x => ({ how: x.how, label: x.label, total: x.total, each: x.each, est: !!x.est, L: x.L || 0, n: x.n || 0 })) }; } catch (e) { return null; } }
-    const p = readPrice(); return p ? { total: p, each: null, est: true, note: 'Read from the page; check what it covers.' } : null;
+    const p = readPrice(); return p ? { total: p, each: null, est: true, note: 'Read from the page; check what it covers.', deals: dealsOf() } : null;
   }
   function readPrice() {
     if (knownPrice) return knownPrice;
@@ -264,7 +298,7 @@
     if (!ticket) return;
     if (order.mc) res.stickFt = order.mc.ft;
     if (res.status === 'ok') { let p = null; for (let i = 0; i < 20 && !(p && p.total); i++) { await sleep(1000); p = readPriceFull(); }
-      if (p && p.total) { res.price = p.total; res.each = p.each || r2(p.total / qty); if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.label) res.label = p.label; if (p.others && p.others.length) res.others = p.others; if (p.opts && p.opts.length) res.opts = p.opts; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
+      if (p && p.total) { res.price = p.total; res.each = p.each || r2(p.total / qty); if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.label) res.label = p.label; if (p.others && p.others.length) res.others = p.others; if (p.opts && p.opts.length) res.opts = p.opts; if (p.deals && (p.deals.breaks.length || p.deals.promos.length)) res.deals = p.deals; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
     if (res.status === 'ok' && !res.price && !ticket.keep) res.status = 'open';
     if (order.ship && res.status === 'ok' && res.price) {
       const k = Object.keys(SHIP).find(d => location.hostname === d || location.hostname.endsWith('.' + d)); let s = null;
