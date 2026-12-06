@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.8.0
+// @version      1.9.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper, and finds tools for the Tool Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -794,15 +794,23 @@
     dia: /^(mill|drill bit|milling|cutting|reamer|tool)?\s*(diameter|size|dia)\b.*\(inch\)$|^(mill|milling|drill bit|cutting) diameter$|^drill bit size \(inch\)$/i,
     flutes: /^number of flutes$/i, material: /^(end mill|drill bit|tap|reamer|tool|cutting tool|insert)?\s*material$/i, coating: /^coating/i, loc: /^length of cut( \(inch\))?$/i,
     oal: /^overall length( \(inch\))?$/i, shank: /^shank diameter( \(inch\))?$/i, helix: /^helix angle$/i, radius: /corner radius( \(inch\))?$/i,
-    thread: /^thread size$/i, point: /^point angle$/i
+    thread: /^thread size$/i, point: /^point angle$/i,
+    // added Dec 6 2026 with the longer tool list (chamfer mills, countersinks, reamers, saws, inserts, holders)
+    angle: /^(included|countersink|chamfer) angle$/i, width: /^(groove |cutting |cut )?width( \(inch\))?$/i, thick: /^(blade )?thickness( \(inch\))?$/i,
+    teeth: /^number of teeth$/i, arbor: /^arbor hole( diameter)?( \(inch\))?$/i, series: /^collet series$/i, taper: /^(taper size|shank taper|taper)$/i,
+    gage: /^gage length( \(inch\))?$/i, minbore: /^min(imum)? bore( diameter)?( \(inch\))?$/i
   };
+  // how close a size has to be: reamers to the tenth, everything else within half a thou
+  const tolOf = k => k === 'dia' && TOOL && /reamer/i.test(TOOL.type || '') ? 0.00005 : 0.0006;
   const numIn = x => { const n = nums(String(x).replace(/"/g, ' ')); return n.length ? n[0] : NaN; };
   const norm = x => String(x == null ? '' : x).toLowerCase().replace(/[^a-z0-9./#-]+/g, ' ').trim();
   // the specs a title or spec list states
   function specsOf(text, table) {
-    const t = ' ' + String(text || '').replace(/[″”]/g, '"').replace(/\s+/g, ' ') + ' ', o = {};
+    // metric listings ("6mm Dia", "0.5 mm Corner Radius") read as inches, so one set of rules covers both
+    const t = ' ' + String(text || '').replace(/[″”]/g, '"').replace(/\s+/g, ' ').replace(/(?<![xX]\s?)\b(\d+(?:\.\d+)?)\s*mm\b/gi, (m, n) => +(n / 25.4).toFixed(5) + '"') + ' ', o = {};
     const inch = re => { const m = t.match(re); return m ? numIn(m[1]) : undefined; };
-    o.dia = inch(/([\d./ -]+)"\s*(?:Diam?\b|Diameter\b|Mill Dia)/i); if (o.dia === undefined && /drill|reamer/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/); // drill titles often start with the size o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
+    o.dia = inch(/([\d./ -]+)"\s*(?:Diam?\b|Diameter\b|Mill Dia)/i); if (o.dia === undefined && /drill|reamer|collet|countersink|spot|counterbore|saw|holder/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/); // drill titles often start with the size
+    o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
     o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i);
     const fl = t.match(/(\d+)\s*Flutes?\b/i); if (fl) o.flutes = +fl[1];
     const hx = t.match(/(\d+(?:-\d+)?)\s*deg\s*Helix/i); if (hx) o.helix = hx[1];
@@ -815,12 +823,23 @@
     o.dtype = /jobber/i.test(t) ? 'jobber length' : /screw machine|stub/i.test(t) ? 'screw machine length' : /taper length/i.test(t) ? 'taper length' : /spotting|spot drill/i.test(t) ? 'spotting' : /center drill|combined drill/i.test(t) ? 'center drill' : undefined;
     o.tstyle = /spiral point|gun tap/i.test(t) ? 'spiral point' : /spiral flute/i.test(t) ? 'spiral flute' : /thread forming|roll form|forming tap/i.test(t) ? 'thread forming' : /hand tap|straight flute/i.test(t) ? 'hand (straight flute)' : undefined;
     o.chamfer = /semi-?bottoming/i.test(t) ? 'semi-bottoming' : /bottoming/i.test(t) ? 'bottoming' : /\bplug\b/i.test(t) ? 'plug' : /\btaper\b(?! length)/i.test(t) ? 'taper' : undefined;
+    // longer tool list: read what the titles say
+    o.width = inch(/([\d./ -]+)"\s*(?:Groove |Cutting |Cut )?Width/i); o.thick = inch(/([\d./ -]+)"\s*(?:Blade )?Thick/i); o.arbor = inch(/([\d./ -]+)"\s*Arbor/i);
+    o.gage = inch(/([\d./ -]+)"\s*Gage Length/i); o.minbore = inch(/([\d./ -]+)"\s*Min(?:imum)?\.? Bore/i);
+    const tt = t.match(/(\d+)\s*Teeth/i); if (tt) o.teeth = tt[1];
+    const an = t.match(/(\d{2,3})\s*(?:°|deg)\s*(?:Included|Chamfer|Countersink)?\s*(?:Angle)?/i); if (an && !/point/i.test(t.slice(an.index, an.index + 30))) o.angle = an[1];
+    o.rstyle = /spiral flute/i.test(t) ? 'spiral flute' : /straight flute/i.test(t) ? 'straight flute' : undefined;
+    const er = t.match(/\bER\s?-?(8|11|16|20|25|32|40|50)\b/i); if (er) o.series = 'er' + er[1];
+    const tp = t.match(/\b(CAT\s?40|CAT\s?50|BT\s?30|BT\s?40|HSK\s?-?63\s?A?|R8|NMTB\s?40)\b/i); if (tp) o.taper = tp[1].replace(/[\s-]/g, '').toLowerCase();
+    const cd = t.match(/(?:^|\s)#\s?(\d)\b(?!-)/); if (cd && /center drill|combined drill/i.test(t)) o.cdsize = '#' + cd[1];
+    o.bmat = /carbide/i.test(t) ? 'carbide' : /heavy metal|tungsten/i.test(t) ? 'heavy metal' : /\bsteel\b/i.test(t) ? 'steel' : undefined;
     const iso = t.match(/\b([CDKRSTVW][A-Z]{3})\s*-?\s*(\d{3,6})/); if (iso) o.iso = (iso[1] + iso[2]).toLowerCase();
     const th = t.match(/(#\d+-\d+|\d+\/\d+-\d+|\d+-\d+|M\d+(?:\.\d+)?\s*x\s*[\d.]+)/i); if (th) o.thread = th[1].replace(/\s+/g, '').toLowerCase();
     if (table) Object.entries(table).forEach(([k, v]) => { const key = Object.keys(TOOLSPEC).find(x => TOOLSPEC[x].test(k.trim())); if (!key) return;
-      if (['dia', 'loc', 'oal', 'shank', 'radius'].includes(key)) { const n = numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
+      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore'].includes(key)) { const n = /\bmm\b/i.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
       else if (key === 'material') o.material = /carbide/i.test(v) ? 'carbide' : /cobalt/i.test(v) ? 'cobalt' : /high speed|hss/i.test(v) ? 'hss' : norm(v);
-      else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else if (key === 'point' || key === 'helix') { const n = String(v).match(/\d{2,3}/); if (n) o[key] = key === 'point' ? +n[0] : n[0]; }
+      else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else if (key === 'point' || key === 'helix' || key === 'angle' || key === 'teeth') { const n = String(v).match(key === 'teeth' ? /\d+/ : /\d{2,3}/); if (n) o[key] = key === 'point' ? +n[0] : n[0]; }
+      else if (key === 'series') { const m = String(v).match(/ER\s?-?(\d+)/i); if (m) o.series = 'er' + m[1]; } else if (key === 'taper') o.taper = norm(v).replace(/[\s-]/g, '');
       else o[key] = norm(String(v).split(/\s{2,}|\n/)[0]).slice(0, 60); }); // Grainger puts tooltip text in the value
     return o;
   }
@@ -828,10 +847,12 @@
   function matchOf(o, specs) {
     return specs.map(sp => { let got = o[sp.k]; let st = 'unknown';
       if (sp.k === 'iso' && got) { const a = norm(got).replace(/[^a-z0-9]/g, ''), b = norm(sp.v).replace(/[^a-z0-9]/g, ''); return { k: sp.k, st: a === b || a.startsWith(b) || b.startsWith(a) ? 'ok' : 'miss', must: !!sp.must, got: String(got) }; }
-      if (got === undefined && ['grade', 'chip', 'iso', 'brand'].includes(sp.k) && o._title) { const a = norm(o._title).replace(/[^a-z0-9]/g, ''), b = norm(sp.v).replace(/[^a-z0-9]/g, ''); return { k: sp.k, st: b && a.includes(b) ? 'ok' : 'unknown', must: !!sp.must, got: '' }; }
-      if (got !== undefined && got !== null && got !== '') { if (typeof got === 'number') st = Math.abs(got - numIn(sp.v)) < 0.0006 ? 'ok' : 'miss';
-        else if (sp.k === 'thread') { const t = x => norm(x).replace(/\s+/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''); st = t(got) === t(sp.v) ? 'ok' : 'miss'; } // M8x1 is not M8x1.25
-        else if (['chamfer', 'dtype', 'tstyle', 'material'].includes(sp.k)) st = norm(got) === norm(sp.v) ? 'ok' : 'miss'; // semi-bottoming is not bottoming
+      if (got === undefined && ['grade', 'chip', 'iso', 'brand', 'code', 'screw'].includes(sp.k) && o._title) { const a = norm(o._title).replace(/[^a-z0-9]/g, ''), b = norm(sp.v).replace(/[^a-z0-9]/g, ''); return { k: sp.k, st: b && a.includes(b) ? 'ok' : 'unknown', must: !!sp.must, got: '' }; }
+      if (got !== undefined && got !== null && got !== '') { if (typeof got === 'number') st = Math.abs(got - numIn(sp.v)) < tolOf(sp.k) ? 'ok' : 'miss';
+        else if (sp.k === 'taper') st = norm(got).replace(/[\s-]/g, '') === norm(sp.v).replace(/[\s-]/g, '') ? 'ok' : 'miss';
+        else if (sp.k === 'series') st = norm(got).replace(/[\s-]/g, '') === norm(sp.v).replace(/[\s-]/g, '') ? 'ok' : 'miss';
+        else if (sp.k === 'thread') { const t = x => norm(x).replace(/npt|unc|unf|\s+/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''); st = t(got) === t(sp.v) ? 'ok' : 'miss'; } // M8x1 is not M8x1.25
+        else if (['chamfer', 'dtype', 'tstyle', 'material', 'rstyle', 'series', 'cdsize', 'bmat', 'angle', 'teeth'].includes(sp.k)) st = norm(got) === norm(sp.v) ? 'ok' : 'miss'; // semi-bottoming is not bottoming
         else { const a = norm(got), b = norm(sp.v); st = a === b || a.includes(b) || b.includes(a) ? 'ok' : 'miss'; } }
       return { k: sp.k, st, must: !!sp.must, got: got === undefined ? '' : String(got) }; });
   }
@@ -859,7 +880,7 @@
       let cur = new URL('/browse/tn/?searchterm=' + encodeURIComponent(TOOL.q), location.href).href; let d = await toolDoc(cur); const used = [];
       // narrow with their own filters, one must-match spec at a time
       for (const sp of TOOL.specs.filter(x => x.must && TOOLSPEC[x.k])) {
-        const want = numIn(sp.v), hit = refine(d).find(f => TOOLSPEC[sp.k].test(f.name) && (isFinite(want) && /\d/.test(f.val) && !/[a-z]{3,}/i.test(f.val) ? Math.abs(numIn(f.val) - want) < 0.0006 : norm(f.val) === norm(sp.v) || norm(f.val).includes(norm(sp.v))));
+        const want = numIn(sp.v), hit = refine(d).find(f => TOOLSPEC[sp.k].test(f.name) && (isFinite(want) && /\d/.test(f.val) && !/[a-z]{3,}/i.test(f.val) ? Math.abs(numIn(f.val) - want) < tolOf(sp.k) : norm(f.val) === norm(sp.v) || norm(f.val).includes(norm(sp.v))));
         if (hit) { cur = hit.href; d = await toolDoc(cur); used.push(sp.k); continue; }
         // their filter lists only show the first few values: build the filter link ourselves from the facet name they use
         const names = [...new Set(refine(d).map(f => f.name))], dec = names.find(n => /\(decimal inch\)$/i.test(n) && TOOLSPEC[sp.k].test(n.replace(/\(decimal inch\)/i, '(Inch)')));
