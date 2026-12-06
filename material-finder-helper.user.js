@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.9.1
+// @version      1.9.2
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper, and finds tools for the Tool Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -836,7 +836,7 @@
     const iso = t.match(/\b([CDKRSTVW][A-Z]{3})\s*-?\s*(\d{3,6})/); if (iso) o.iso = (iso[1] + iso[2]).toLowerCase();
     const th = t.match(/(#\d+-\d+|\d+\/\d+-\d+|\d+-\d+|M\d+(?:\.\d+)?\s*x\s*[\d.]+)/i); if (th) o.thread = th[1].replace(/\s+/g, '').toLowerCase();
     if (table) Object.entries(table).forEach(([k, v]) => { const key = Object.keys(TOOLSPEC).find(x => TOOLSPEC[x].test(k.trim())); if (!key) return;
-      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach'].includes(key)) { const n = /\d\s*mm/.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
+      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach', 'shlen'].includes(key)) { const n = /\d\s*mm/.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
       else if (key === 'material') o.material = /carbide/i.test(v) ? 'carbide' : /cobalt/i.test(v) ? 'cobalt' : /high speed|hss/i.test(v) ? 'hss' : norm(v);
       else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else if (key === 'point' || key === 'helix' || key === 'angle' || key === 'teeth') { const n = String(v).match(key === 'teeth' ? /\d+/ : /\d{2,3}/); if (n) o[key] = key === 'point' ? +n[0] : n[0]; }
       else if (key === 'series') { const m = String(v).match(/ER\s?-?(\d+)/i); if (m) o.series = 'er' + m[1]; } else if (key === 'taper') o.taper = norm(v).replace(/[\s-]/g, '');
@@ -848,7 +848,7 @@
     return specs.map(sp => { let got = o[sp.k]; let st = 'unknown';
       if (sp.k === 'iso' && got) { const a = norm(got).replace(/[^a-z0-9]/g, ''), b = norm(sp.v).replace(/[^a-z0-9]/g, ''); return { k: sp.k, st: a === b || a.startsWith(b) || b.startsWith(a) ? 'ok' : 'miss', must: !!sp.must, got: String(got) }; }
       if (got === undefined && ['grade', 'chip', 'iso', 'brand', 'code', 'screw'].includes(sp.k) && o._title) { const a = norm(o._title).replace(/[^a-z0-9]/g, ''), b = norm(sp.v).replace(/[^a-z0-9]/g, ''); return { k: sp.k, st: b && a.includes(b) ? 'ok' : 'unknown', must: !!sp.must, got: '' }; }
-      if (got !== undefined && got !== null && got !== '') { if (typeof got === 'number') { const w = numIn(sp.v); st = sp.k === 'reach' ? (got >= w - 0.0006 && got <= w + Math.max(0.25, w / 4) ? 'ok' : 'miss') : Math.abs(got - w) < tolOf(sp.k) ? 'ok' : 'miss'; }
+      if (got !== undefined && got !== null && got !== '') { if (typeof got === 'number') { const w = numIn(sp.v); st = sp.k === 'reach' ? (got >= w - 0.0006 && got <= w + Math.max(0.25, w / 4) ? 'ok' : 'miss') : sp.k === 'shlen' ? (Math.abs(got - w) <= 0.125 + 0.0006 ? 'ok' : 'miss') : Math.abs(got - w) < tolOf(sp.k) ? 'ok' : 'miss'; }
         else if (sp.k === 'taper') st = norm(got).replace(/[\s-]/g, '') === norm(sp.v).replace(/[\s-]/g, '') ? 'ok' : 'miss';
         else if (sp.k === 'series') st = norm(got).replace(/[\s-]/g, '') === norm(sp.v).replace(/[\s-]/g, '') ? 'ok' : 'miss';
         else if (sp.k === 'thread') { const t = x => norm(x).replace(/npt|unc|unf|\s+/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''); st = t(got) === t(sp.v) ? 'ok' : 'miss'; } // M8x1 is not M8x1.25
@@ -858,7 +858,8 @@
   }
   function rankTools(list) {
     const specs = (TOOL && TOOL.specs) || [];
-    return list.map(c => { if (specs.some(x => x.k === 'reach') && c.specs.reach === undefined && c.specs.loc !== undefined && !/reach|neck|lbs/i.test(c.title)) c.specs.reach = c.specs.loc;
+    return list.map(c => { if (specs.some(x => x.k === 'shlen') && c.specs.shlen === undefined && c.specs.oal !== undefined && (c.specs.reach !== undefined || c.specs.loc !== undefined)) c.specs.shlen = Math.round((c.specs.oal - (c.specs.reach !== undefined ? c.specs.reach : c.specs.loc)) * 1e4) / 1e4;
+      if (specs.some(x => x.k === 'reach') && c.specs.reach === undefined && c.specs.loc !== undefined && !/reach|neck|lbs/i.test(c.title)) c.specs.reach = c.specs.loc;
       c.specs._title = c.title + ' ' + (c.brand || ''); const m = matchOf(c.specs, specs); delete c.specs._title; return Object.assign(c, { match: m }); })
       .filter(c => c.price > 0 && !c.match.some(m => m.must && m.st === 'miss'))
       .map(c => Object.assign(c, { unk: c.match.filter(m => m.must && m.st === 'unknown').length, off: c.match.filter(m => !m.must && m.st === 'miss').length }))
@@ -904,9 +905,9 @@
       const su = new URL(cur); su.searchParams.set('sortby', 'price'); su.searchParams.delete('page'); let list = cards(await toolDoc(su.href));
       if (total > list.length && list.length) { try { su.searchParams.set('page', '2'); list = list.concat(cards(await toolDoc(su.href))); } catch (e) {} }
       // a spec their own filter already guaranteed counts as matched even when the title leaves it out
-      const sp0 = {}; TOOL.specs.forEach(x => { if (used.includes(x.k)) sp0[x.k] = ['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach'].includes(x.k) ? numIn(x.v) : x.k === 'flutes' ? +x.v : x.v; });
+      const sp0 = {}; TOOL.specs.forEach(x => { if (used.includes(x.k)) sp0[x.k] = ['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach', 'shlen'].includes(x.k) ? numIn(x.v) : x.k === 'flutes' ? +x.v : x.v; });
       list.forEach(c => Object.keys(sp0).forEach(k => { if (c.specs[k] === undefined) c.specs[k] = sp0[k]; }));
-      if (TOOL.specs.some(x => x.k === 'reach')) for (const c of list.slice(0, 30)) { try { const pd = await toolDoc(c.url); const tx = pd.body.textContent.replace(/\s+/g, ' ');
+      if (TOOL.specs.some(x => x.k === 'reach' || x.k === 'shlen')) for (const c of list.slice(0, 30)) { try { const pd = await toolDoc(c.url); const tx = pd.body.textContent.replace(/\s+/g, ' ');
         const m = tx.match(/Reach Length \(Inch\):\s*([\d\/. -]*\d)/i) || tx.match(/Length Below Shank \(Inch\):\s*([\d\/. -]*\d)/i); if (m) c.specs.reach = numIn(m[1]); } catch (e) {} }
       return { total, used, list: rankTools(list) };
     },
