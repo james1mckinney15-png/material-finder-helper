@@ -906,7 +906,7 @@
       // a spec their own filter already guaranteed counts as matched even when the title leaves it out
       const sp0 = {}; TOOL.specs.forEach(x => { if (used.includes(x.k)) sp0[x.k] = ['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach'].includes(x.k) ? numIn(x.v) : x.k === 'flutes' ? +x.v : x.v; });
       list.forEach(c => Object.keys(sp0).forEach(k => { if (c.specs[k] === undefined) c.specs[k] = sp0[k]; }));
-      if (TOOL.specs.some(x => x.k === 'reach')) for (const c of list.slice(0, 16)) { try { const pd = await toolDoc(c.url); const tx = pd.body.textContent.replace(/\s+/g, ' ');
+      if (TOOL.specs.some(x => x.k === 'reach')) for (const c of list.slice(0, 30)) { try { const pd = await toolDoc(c.url); const tx = pd.body.textContent.replace(/\s+/g, ' ');
         const m = tx.match(/Reach Length \(Inch\):\s*([\d\/. -]*\d)/i) || tx.match(/Length Below Shank \(Inch\):\s*([\d\/. -]*\d)/i); if (m) c.specs.reach = numIn(m[1]); } catch (e) {} }
       return { total, used, list: rankTools(list) };
     },
