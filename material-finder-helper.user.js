@@ -798,7 +798,7 @@
     // added Dec 6 2026 with the longer tool list (chamfer mills, countersinks, reamers, saws, inserts, holders)
     angle: /^(included|countersink|chamfer) angle$/i, width: /^(groove |cutting |cut )?width( \(inch\))?$/i, thick: /^(blade )?thickness( \(inch\))?$/i,
     teeth: /^number of teeth$/i, arbor: /^arbor hole( diameter)?( \(inch\))?$/i, series: /^collet series$/i, taper: /^(taper size|shank taper|taper)$/i,
-    gage: /^gage length( \(inch\))?$/i, minbore: /^min(imum)? bore( diameter)?( \(inch\))?$/i
+    gage: /^gage length( \(inch\))?$/i, reach: /^(reach length|reach|length below shank)( \(inch\))?$/i, minbore: /^min(imum)? bore( diameter)?( \(inch\))?$/i
   };
   // how close a size has to be: reamers to the tenth, everything else within half a thou
   const tolOf = k => k === 'dia' && TOOL && /reamer/i.test(TOOL.type || '') ? 0.00005 : 0.0006;
@@ -825,7 +825,7 @@
     o.chamfer = /semi-?bottoming/i.test(t) ? 'semi-bottoming' : /bottoming/i.test(t) ? 'bottoming' : /\bplug\b/i.test(t) ? 'plug' : /\btaper\b(?! length)/i.test(t) ? 'taper' : undefined;
     // longer tool list: read what the titles say
     o.width = inch(/([\d./ -]+)"\s*(?:Groove |Cutting |Cut )?Width/i); o.thick = inch(/([\d./ -]+)"\s*(?:Blade )?Thick/i); o.arbor = inch(/([\d./ -]+)"\s*Arbor/i);
-    o.gage = inch(/([\d./ -]+)"\s*Gage Length/i); o.minbore = inch(/([\d./ -]+)"\s*Min(?:imum)?\.? Bore/i);
+    o.gage = inch(/([\d./ -]+)"\s*Gage Length/i); o.reach = inch(/([\d./ -]+)"\s*(?:Reach|Length Below Shank|LBS)\b/i); o.minbore = inch(/([\d./ -]+)"\s*Min(?:imum)?\.? Bore/i);
     const tt = t.match(/(\d+)\s*Teeth/i); if (tt) o.teeth = tt[1];
     const an = t.match(/(\d{2,3})\s*(?:°|deg)\s*(?:Included|Chamfer|Countersink)?\s*(?:Angle)?/i); if (an && !/point/i.test(t.slice(an.index, an.index + 30))) o.angle = an[1];
     o.rstyle = /spiral flute/i.test(t) ? 'spiral flute' : /straight flute/i.test(t) ? 'straight flute' : undefined;
@@ -836,7 +836,7 @@
     const iso = t.match(/\b([CDKRSTVW][A-Z]{3})\s*-?\s*(\d{3,6})/); if (iso) o.iso = (iso[1] + iso[2]).toLowerCase();
     const th = t.match(/(#\d+-\d+|\d+\/\d+-\d+|\d+-\d+|M\d+(?:\.\d+)?\s*x\s*[\d.]+)/i); if (th) o.thread = th[1].replace(/\s+/g, '').toLowerCase();
     if (table) Object.entries(table).forEach(([k, v]) => { const key = Object.keys(TOOLSPEC).find(x => TOOLSPEC[x].test(k.trim())); if (!key) return;
-      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore'].includes(key)) { const n = /\d\s*mm/.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
+      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach'].includes(key)) { const n = /\d\s*mm/.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
       else if (key === 'material') o.material = /carbide/i.test(v) ? 'carbide' : /cobalt/i.test(v) ? 'cobalt' : /high speed|hss/i.test(v) ? 'hss' : norm(v);
       else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else if (key === 'point' || key === 'helix' || key === 'angle' || key === 'teeth') { const n = String(v).match(key === 'teeth' ? /\d+/ : /\d{2,3}/); if (n) o[key] = key === 'point' ? +n[0] : n[0]; }
       else if (key === 'series') { const m = String(v).match(/ER\s?-?(\d+)/i); if (m) o.series = 'er' + m[1]; } else if (key === 'taper') o.taper = norm(v).replace(/[\s-]/g, '');
@@ -848,7 +848,7 @@
     return specs.map(sp => { let got = o[sp.k]; let st = 'unknown';
       if (sp.k === 'iso' && got) { const a = norm(got).replace(/[^a-z0-9]/g, ''), b = norm(sp.v).replace(/[^a-z0-9]/g, ''); return { k: sp.k, st: a === b || a.startsWith(b) || b.startsWith(a) ? 'ok' : 'miss', must: !!sp.must, got: String(got) }; }
       if (got === undefined && ['grade', 'chip', 'iso', 'brand', 'code', 'screw'].includes(sp.k) && o._title) { const a = norm(o._title).replace(/[^a-z0-9]/g, ''), b = norm(sp.v).replace(/[^a-z0-9]/g, ''); return { k: sp.k, st: b && a.includes(b) ? 'ok' : 'unknown', must: !!sp.must, got: '' }; }
-      if (got !== undefined && got !== null && got !== '') { if (typeof got === 'number') st = Math.abs(got - numIn(sp.v)) < tolOf(sp.k) ? 'ok' : 'miss';
+      if (got !== undefined && got !== null && got !== '') { if (typeof got === 'number') { const w = numIn(sp.v); st = sp.k === 'reach' ? (got >= w - 0.0006 && got <= w + Math.max(0.25, w / 4) ? 'ok' : 'miss') : Math.abs(got - w) < tolOf(sp.k) ? 'ok' : 'miss'; }
         else if (sp.k === 'taper') st = norm(got).replace(/[\s-]/g, '') === norm(sp.v).replace(/[\s-]/g, '') ? 'ok' : 'miss';
         else if (sp.k === 'series') st = norm(got).replace(/[\s-]/g, '') === norm(sp.v).replace(/[\s-]/g, '') ? 'ok' : 'miss';
         else if (sp.k === 'thread') { const t = x => norm(x).replace(/npt|unc|unf|\s+/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''); st = t(got) === t(sp.v) ? 'ok' : 'miss'; } // M8x1 is not M8x1.25
@@ -858,7 +858,8 @@
   }
   function rankTools(list) {
     const specs = (TOOL && TOOL.specs) || [];
-    return list.map(c => { c.specs._title = c.title + ' ' + (c.brand || ''); const m = matchOf(c.specs, specs); delete c.specs._title; return Object.assign(c, { match: m }); })
+    return list.map(c => { if (specs.some(x => x.k === 'reach') && c.specs.reach === undefined && c.specs.loc !== undefined && !/reach|neck|lbs/i.test(c.title)) c.specs.reach = c.specs.loc;
+      c.specs._title = c.title + ' ' + (c.brand || ''); const m = matchOf(c.specs, specs); delete c.specs._title; return Object.assign(c, { match: m }); })
       .filter(c => c.price > 0 && !c.match.some(m => m.must && m.st === 'miss'))
       .map(c => Object.assign(c, { unk: c.match.filter(m => m.must && m.st === 'unknown').length, off: c.match.filter(m => !m.must && m.st === 'miss').length }))
       .sort((a, b) => a.unk - b.unk || a.price - b.price).slice(0, Math.max(1, Math.min(8, +TOOL.n || 3)));
@@ -894,23 +895,25 @@
           const brand = [...c.querySelectorAll('a')].map(x => x.textContent.trim()).find(x => x && x.length < 40 && !/["\d]{2}|View Alternatives|^\d+$/.test(x) && x !== im.alt) || '';
           const rc = [...c.querySelectorAll('span.ml-2')].map(x => x.textContent.trim()).find(x => /^\d{1,5}$/.test(x)); // the review count beside the stars
           out.push({ url: new URL(href, location.href).href, title: im.alt, brand, part: (tx.match(/MSC#\s*(\d+)/) || [])[1] || '', mfr: (tx.match(/Mfr#\s*(\S+)/) || [])[1] || '',
-            price: +(((tx.match(/\$([\d,]+\.\d\d)\s*\/\s*ea/) || [])[1] || '0').replace(/,/g, '')), stock: /In Stock/i.test(tx), reviews: rc ? +rc : 0, specs: specsOf(im.alt) }); });
+            price: +(((tx.match(/\$([\d,]+\.\d\d)\s*\/\s*ea/) || [])[1] || '0').replace(/,/g, '')), stock: /In Stock/i.test(tx), reviews: rc ? +rc : 0, mult: +((tx.match(/multiples of\s*(\d+)/i) || [])[1] || 1), specs: specsOf(im.alt) }); });
         return out; };
       // cheapest first (their own price sort), first two pages
       const su = new URL(cur); su.searchParams.set('sortby', 'price'); su.searchParams.delete('page'); let list = cards(await toolDoc(su.href));
       if (total > list.length && list.length) { try { su.searchParams.set('page', '2'); list = list.concat(cards(await toolDoc(su.href))); } catch (e) {} }
       // a spec their own filter already guaranteed counts as matched even when the title leaves it out
-      const sp0 = {}; TOOL.specs.forEach(x => { if (used.includes(x.k)) sp0[x.k] = ['dia', 'loc', 'oal', 'shank', 'radius'].includes(x.k) ? numIn(x.v) : x.k === 'flutes' ? +x.v : x.v; });
+      const sp0 = {}; TOOL.specs.forEach(x => { if (used.includes(x.k)) sp0[x.k] = ['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach'].includes(x.k) ? numIn(x.v) : x.k === 'flutes' ? +x.v : x.v; });
       list.forEach(c => Object.keys(sp0).forEach(k => { if (c.specs[k] === undefined) c.specs[k] = sp0[k]; }));
+      if (TOOL.specs.some(x => x.k === 'reach')) for (const c of list.slice(0, 10)) { try { const pd = await toolDoc(c.url); const tx = pd.body.textContent.replace(/\s+/g, ' ');
+        const m = tx.match(/Reach Length \(Inch\):\s*([\d\/. -]*\d)/i) || tx.match(/Length Below Shank \(Inch\):\s*([\d\/. -]*\d)/i); if (m) c.specs.reach = numIn(m[1]); } catch (e) {} }
       return { total, used, list: rankTools(list) };
     },
     'grainger.com': async () => {
-      if (!/\/search/.test(location.pathname)) { location.assign('/search?searchQuery=' + encodeURIComponent(TOOL.q) + location.hash); return { wait: true }; }
+      if (!/\/search|\/category\//.test(location.pathname)) { location.assign('/search?searchQuery=' + encodeURIComponent(TOOL.q) + location.hash); return { wait: true }; }
       const secs = await waitFor(() => { const s = $$('[data-testid^="product-detail-"][data-testid$="-section"]'); return s.length && s; }, 20000); if (!secs) return { total: 0, used: [], list: [] };
       const list = secs.map(c => { const tbl = {}; $$('dt', c).forEach(dt => { const dd = dt.nextElementSibling; if (dd) tbl[dt.textContent.trim()] = dd.textContent.trim(); });
         const a = $('a[href^="/product/"]', c), title = a ? a.textContent.trim() : '';
         return { url: a ? a.href : '', title, brand: (title.match(/^([A-Z0-9][A-Z0-9 &.-]+?)\s+[A-Z][a-z]/) || [])[1] || '', part: tbl['Item'] || '', mfr: tbl['Mfr. Model'] || '',
-          price: money1(c.textContent) || 0, eta: ($('strong', c) || {}).textContent || '', stock: true, reviews: 0, specs: specsOf(title, tbl), tbl }; });
+          price: money1(c.textContent) || 0, eta: ($('strong', c) || {}).textContent || '', stock: true, reviews: 0, mult: +((c.textContent.match(/Min\.?\s*qty\.?\s*of\s*(\d+)/i) || [])[1] || 1), specs: specsOf(title, tbl), tbl }; });
       // their cards leave out the flute count and coating: read each product page for the full spec list (first 8)
       for (const c of list.slice(0, 8)) { try { const pd = await toolDoc(c.url); const tbl = {}; pd.querySelectorAll('dt').forEach(dt => { const dd = dt.nextElementSibling; if (dd && dd.tagName === 'DD') tbl[dt.textContent.trim()] = dd.textContent.trim(); });
         c.title = (pd.title || c.title).split(' - ')[0]; c.specs = specsOf(c.title + ' ' + ((pd.body.textContent.match(/"name":"([^"]{0,200})/) || [])[1] || ''), Object.assign({}, c.tbl, tbl)); } catch (e) {} delete c.tbl; }
@@ -938,9 +941,18 @@
     let r = null; try { r = await TOOLSITE[k](); } catch (e) { put({ status: 'fail', text: String(e && e.message || e).slice(0, 80) }); return; }
     if (r && r.wait) return; // moved to their search page; carries on there
     const res = { status: r.list.length ? 'ok' : 'none', tools: r.list, total: r.total, used: r.used, noReviews: !!r.noReviews, deals: dealsOf() };
+    if (TOOL.bulk) for (const t of res.tools) { try { t.bulk = bulkOf(await toolDoc(t.url)); } catch (e) {} } // looked for, even when only one is wanted
     const rvq = r.noReviews ? [] : res.tools.map((t, i) => t.reviews > 0 ? i : -1).filter(i => i >= 0).slice(0, 3);
     if (rvq.length) { order.toolStage = 'reviews'; order.toolRv = rvq; order.toolPend = res; save(); location.assign(res.tools[rvq[0]].url); return; }
     order.done = true; save(); put(res);
+  }
+  // quantity price breaks a product page lists, if any ("10+ $9.00", "Buy 10 or more, save 5%"). Read only.
+  function bulkOf(d) {
+    const tx = d.body.textContent.replace(/\s+/g, ' '), out = { breaks: [], pct: [] };
+    const sec = tx.match(/(volume pricing|quantity (?:discounts?|pricing|price breaks?)|price breaks?|buy more,? (?:and )?save|bulk pricing)[\s\S]{0,400}/i);
+    if (sec) { for (const m of sec[0].matchAll(/(\d{1,4})\s*(?:-\s*\d{1,4}|\+|or more)\s*(?:pcs|pieces|ea\.?|each|units)?\s*:?\s*\$\s*([\d,]+\.\d\d)/gi)) out.breaks.push({ n: +m[1], each: +m[2].replace(/,/g, '') }); }
+    for (const m of tx.matchAll(/buy (\d+)\s*(?:or more|\+)[^.%$]{0,40}?(\d{1,2})\s*%/gi)) out.pct.push({ n: +m[1], pct: +m[2] });
+    out.breaks = out.breaks.filter((b, i, a) => b.n > 1 && b.each > 0 && a.findIndex(x => x.n === b.n) === i).sort((a, b) => a.n - b.n); return out;
   }
   // general fallback for any other page: find boxes labeled length / quantity
   async function generic() {
