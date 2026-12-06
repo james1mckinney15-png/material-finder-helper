@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.9.0
+// @version      1.9.1
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper, and finds tools for the Tool Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
