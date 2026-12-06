@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.7.0
-// @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
+// @version      1.8.0
+// @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper, and finds tools for the Tool Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
 // @match        *://*.midweststeelsupply.com/*
@@ -22,6 +22,8 @@
 // @match        *://noxmetals.com/*
 // @match        *://*.noxmetals.com/*
 // @match        *://*.mcmaster.com/*
+// @match        *://*.mscdirect.com/*
+// @match        *://*.grainger.com/*
 // @match        *://*.alro.com/*
 // @match        *://getmetals.com/*
 // @match        *://*.getmetals.com/*
@@ -58,7 +60,7 @@
         return u.slice(0, i) + '#mf=' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { return u; } };
     const openTab = (url, opts) => { const t = GM_openInTab(stamp(url), opts); try { mine.add(t); t.onclose = () => mine.delete(t); } catch (e) {} return t; };
     // only open tabs on the vendor sites this helper already works on, whatever page asks
-    const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|alro|getmetals)\.com$/;
+    const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|mscdirect|grainger|alro|getmetals)\.com$/;
     const okUrl = u => { try { const x = new URL(u); return x.protocol === 'https:' && VENDORS.test(x.hostname); } catch (e) { return false; } };
     const post = m => window.postMessage(Object.assign({ mfHelper: true }, m), '*');
     const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
@@ -781,6 +783,121 @@
     try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {}
     if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500);
   }
+
+  // ---------- Tool Shopper: find a cutting tool by its specs on a distributor's site (read only) ----------
+  // order.kind 'tool', order.tool = { q: search words, type, specs: [{ k, v, must }], n: how many to return }.
+  // Checked by hand Dec 6 2026: MSC search pages carry filter links (?refinements=Name:Value--Name:Value) and the
+  // listing titles spell out the specs; product pages carry PowerReviews reviews. Grainger search shows product cards
+  // with a spec list, price and arrival date; its product pages state the flute count and full specs, no reviews.
+  const TOOLSPEC = {
+    dia: /^(mill|drill bit|milling|cutting|reamer|tool)?\s*(diameter|size|dia)\b.*\(inch\)$|^(mill|milling|drill bit|cutting) diameter$|^drill bit size \(inch\)$/i,
+    flutes: /^number of flutes$/i, material: /material$/i, coating: /^coating/i, loc: /^length of cut( \(inch\))?$/i,
+    oal: /^overall length( \(inch\))?$/i, shank: /^shank diameter( \(inch\))?$/i, helix: /^helix angle$/i, radius: /corner radius( \(inch\))?$/i,
+    thread: /^thread size$/i, point: /^point angle$/i
+  };
+  const numIn = x => { const n = nums(String(x).replace(/"/g, ' ')); return n.length ? n[0] : NaN; };
+  const norm = x => String(x == null ? '' : x).toLowerCase().replace(/[^a-z0-9./#-]+/g, ' ').trim();
+  // the specs a title or spec list states
+  function specsOf(text, table) {
+    const t = ' ' + String(text || '').replace(/[″”]/g, '"').replace(/\s+/g, ' ') + ' ', o = {};
+    const inch = re => { const m = t.match(re); return m ? numIn(m[1]) : undefined; };
+    o.dia = inch(/([\d./ -]+)"\s*(?:Dia\b|Mill Dia)/i); o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
+    o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i);
+    const fl = t.match(/(\d+)\s*Flutes?\b/i); if (fl) o.flutes = +fl[1];
+    const hx = t.match(/(\d+(?:-\d+)?)\s*deg\s*Helix/i); if (hx) o.helix = hx[1];
+    o.material = /solid carbide|\bcarbide\b/i.test(t) ? 'carbide' : /cobalt/i.test(t) ? 'cobalt' : /high speed steel|\bhss\b/i.test(t) ? 'hss' : undefined;
+    if (/uncoated|bright finish/i.test(t)) o.coating = 'uncoated'; else { const ct = t.match(/([A-Za-z][A-Za-z/+-]{1,14})\s*(?:Finish|Coated|Coating)\b/); if (ct) o.coating = ct[1].toLowerCase(); }
+    o.end = /\bball\b/i.test(t) ? 'ball' : /corner radius/i.test(t) ? 'corner radius' : /\bsquare\b/i.test(t) ? 'square' : undefined;
+    const pa = t.match(/(\d{2,3})\s*(?:°|deg)\s*(?:point|included)/i) || t.match(/point angle:?\s*(\d{2,3})/i); if (pa) o.point = +pa[1];
+    const th = t.match(/(#\d+-\d+|\d+\/\d+-\d+|\d+-\d+|M\d+(?:\.\d+)?\s*x\s*[\d.]+)/i); if (th) o.thread = th[1].replace(/\s+/g, '').toLowerCase();
+    if (table) Object.entries(table).forEach(([k, v]) => { const key = Object.keys(TOOLSPEC).find(x => TOOLSPEC[x].test(k.trim())); if (!key) return;
+      if (['dia', 'loc', 'oal', 'shank', 'radius'].includes(key)) { const n = numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
+      else if (key === 'material') o.material = /carbide/i.test(v) ? 'carbide' : /cobalt/i.test(v) ? 'cobalt' : /high speed|hss/i.test(v) ? 'hss' : norm(v);
+      else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else o[key] = norm(v); });
+    return o;
+  }
+  // how each asked-for spec compares: ok, miss, or unknown (the listing does not say)
+  function matchOf(o, specs) {
+    return specs.map(sp => { const got = o[sp.k]; let st = 'unknown';
+      if (got !== undefined && got !== null && got !== '') { if (typeof got === 'number') st = Math.abs(got - numIn(sp.v)) < 0.0006 ? 'ok' : 'miss';
+        else { const a = norm(got), b = norm(sp.v); st = a === b || a.includes(b) || b.includes(a) ? 'ok' : 'miss'; } }
+      return { k: sp.k, st, must: !!sp.must, got: got === undefined ? '' : String(got) }; });
+  }
+  function rankTools(list) {
+    const specs = (TOOL && TOOL.specs) || [];
+    return list.map(c => Object.assign(c, { match: matchOf(c.specs, specs) }))
+      .filter(c => c.price > 0 && !c.match.some(m => m.must && m.st === 'miss'))
+      .map(c => Object.assign(c, { unk: c.match.filter(m => m.must && m.st === 'unknown').length, off: c.match.filter(m => !m.must && m.st === 'miss').length }))
+      .sort((a, b) => a.unk - b.unk || a.price - b.price).slice(0, Math.max(1, Math.min(8, +TOOL.n || 3)));
+  }
+  // pick up to 5 reviews: the 2 newest, the lowest-rated, and the 2 most detailed
+  function pickReviews(rs) {
+    const out = []; const add = r => { if (r && !out.includes(r) && out.length < 5) out.push(r); };
+    const age = r => { const m = String(r.date || '').match(/(\d+)\s*(day|week|month|year)/i); if (!m) return 1e9; return +m[1] * { day: 1, week: 7, month: 30, year: 365 }[m[2].toLowerCase()]; };
+    [...rs].sort((a, b) => age(a) - age(b)).slice(0, 2).forEach(add);
+    add([...rs].sort((a, b) => a.stars - b.stars)[0]);
+    [...rs].sort((a, b) => b.body.length - a.body.length).forEach(add);
+    return out.map(r => ({ stars: r.stars, date: r.date, head: r.head.slice(0, 80), body: r.body.slice(0, 220) }));
+  }
+  const toolDoc = async u => new DOMParser().parseFromString(await (await fetch(u, { credentials: 'same-origin' })).text(), 'text/html');
+  const TOOLSITE = {
+    'mscdirect.com': async () => {
+      const refine = d => [...d.querySelectorAll('a[href*="refinements="]')].map(a => { const u = new URL(a.getAttribute('href'), location.href); const r = u.searchParams.get('refinements') || ''; const last = r.split('--').pop(); const i = last.indexOf(':');
+        return { name: last.slice(0, i), val: last.slice(i + 1), href: u.href }; }).filter(x => x.name);
+      let d = await toolDoc('/browse/tn/?searchterm=' + encodeURIComponent(TOOL.q)); const used = [];
+      // narrow with their own filters, one must-match spec at a time
+      for (const sp of TOOL.specs.filter(x => x.must && TOOLSPEC[x.k])) {
+        const want = numIn(sp.v), hit = refine(d).find(f => TOOLSPEC[sp.k].test(f.name) && (isFinite(want) && /\d/.test(f.val) && !/[a-z]{3,}/i.test(f.val) ? Math.abs(numIn(f.val) - want) < 0.0006 : norm(f.val) === norm(sp.v) || norm(f.val).includes(norm(sp.v))));
+        if (hit) { d = await toolDoc(hit.href); used.push(sp.k); } }
+      const total = +(((d.body.textContent.match(/([\d,]+) items? returned/) || [])[1] || '0').replace(/,/g, ''));
+      const cards = d => { const seen = new Set(), out = [];
+        d.querySelectorAll('a[href^="/product/details/"] img').forEach(im => { const a = im.closest('a'), href = a.getAttribute('href'); if (seen.has(href)) return; seen.add(href);
+          let c = a; for (let i = 0; i < 10 && c && !/MSC#[\s\S]*\$[\d,]+\.\d\d/.test(c.textContent); i++) c = c.parentElement; if (!c) return; const tx = c.textContent.replace(/\s+/g, ' ');
+          const brand = [...c.querySelectorAll('a')].map(x => x.textContent.trim()).find(x => x && x.length < 40 && !/["\d]{2}|View Alternatives|^\d+$/.test(x) && x !== im.alt) || '';
+          const rc = [...c.querySelectorAll('span')].map(x => x.textContent.trim()).find(x => /^\d+$/.test(x) && x !== (tx.match(/MSC#\s*(\d+)/) || [])[1]);
+          out.push({ url: new URL(href, location.href).href, title: im.alt, brand, part: (tx.match(/MSC#\s*(\d+)/) || [])[1] || '', mfr: (tx.match(/Mfr#\s*(\S+)/) || [])[1] || '',
+            price: +(((tx.match(/\$([\d,]+\.\d\d)\s*\/\s*ea/) || [])[1] || '0').replace(/,/g, '')), stock: /In Stock/i.test(tx), reviews: rc ? +rc : 0, specs: specsOf(im.alt) }); });
+        return out; };
+      let list = cards(d);
+      if (total > list.length && list.length) { try { const u = new URL(location.href); const pg = [...d.querySelectorAll('select option')].map(o => o.value).find(v => /page%3D2|page=2/.test(v));
+        if (pg) list = list.concat(cards(await toolDoc(decodeURIComponent(pg).replace(/^#?/, '/browse/tn/')))); } catch (e) {} }
+      return { total, used, list: rankTools(list) };
+    },
+    'grainger.com': async () => {
+      if (!/\/search/.test(location.pathname)) { location.assign('/search?searchQuery=' + encodeURIComponent(TOOL.q) + location.hash); return { wait: true }; }
+      const secs = await waitFor(() => { const s = $$('[data-testid^="product-detail-"][data-testid$="-section"]'); return s.length && s; }, 20000); if (!secs) return { total: 0, used: [], list: [] };
+      const list = secs.map(c => { const tbl = {}; $$('dt', c).forEach(dt => { const dd = dt.nextElementSibling; if (dd) tbl[dt.textContent.trim()] = dd.textContent.trim(); });
+        const a = $('a[href^="/product/"]', c), title = a ? a.textContent.trim() : '';
+        return { url: a ? a.href : '', title, brand: (title.match(/^([A-Z0-9][A-Z0-9 &.-]+?)\s+[A-Z][a-z]/) || [])[1] || '', part: tbl['Item'] || '', mfr: tbl['Mfr. Model'] || '',
+          price: money1(c.textContent) || 0, eta: ($('strong', c) || {}).textContent || '', stock: true, reviews: 0, specs: specsOf(title, tbl), tbl }; });
+      // their cards leave out the flute count and coating: read each product page for the full spec list (first 8)
+      for (const c of list.slice(0, 8)) { try { const pd = await toolDoc(c.url); const tbl = {}; pd.querySelectorAll('dt').forEach(dt => { const dd = dt.nextElementSibling; if (dd && dd.tagName === 'DD') tbl[dt.textContent.trim()] = dd.textContent.trim(); });
+        c.title = (pd.title || c.title).split(' - ')[0]; c.specs = specsOf(c.title + ' ' + ((pd.body.textContent.match(/"name":"([^"]{0,200})/) || [])[1] || ''), Object.assign({}, c.tbl, tbl)); } catch (e) {} delete c.tbl; }
+      list.forEach(c => delete c.tbl);
+      return { total: list.length, used: [], list: rankTools(list), noReviews: true };
+    }
+  };
+  // reviews on the best match's own page (MSC): the tab goes there and reads them once they load
+  async function toolReviews() {
+    const sec = await waitFor(() => $('.pr-review-display, [class*=pr-review-display], #pr-reviewdisplay'), 12000); if (sec) { try { sec.scrollIntoView(); } catch (e) {} }
+    const got = await waitFor(() => { const r = $$('.pr-review'); return r.length && r; }, 15000);
+    const avg = (document.body.innerText.match(/\((\d(?:\.\d)?)\)\s*\n?\s*(\d+)\s*reviews?/i) || []);
+    const rs = (got || []).map(r => ({ stars: +(($('.pr-snippet-rating-decimal,[class*=rating-decimal]', r) || {}).textContent || 0), date: ([...r.querySelectorAll('span,time')].map(e => e.textContent.trim()).find(x => /ago$|\d{1,2}\/\d{1,2}\/\d{2,4}/.test(x)) || ''),
+      head: (($('.pr-rd-review-headline', r) || {}).textContent || '').trim(), body: (($('.pr-rd-description-text', r) || {}).textContent || '').replace(/\s+/g, ' ').trim() })).filter(x => x.body || x.head);
+    return { avg: avg[1] ? +avg[1] : null, count: avg[2] ? +avg[2] : rs.length, picked: pickReviews(rs), url: location.href };
+  }
+  async function toolRun() {
+    const put = res => { try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {} if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500); };
+    if (!ticket || !TOOL) return;
+    if (order.toolStage === 'reviews') { let rv = null; try { rv = await toolReviews(); } catch (e) {} const res = order.toolPend || { status: 'ok' };
+      if (rv && res.tools && res.tools[0]) res.tools[0].rv = rv; order.toolStage = null; order.toolPend = null; order.done = true; save(); put(res); return; }
+    const k = Object.keys(TOOLSITE).find(d => location.hostname === d || location.hostname.endsWith('.' + d)); if (!k) { put({ status: 'fail', text: 'not a tool site' }); return; }
+    let r = null; try { r = await TOOLSITE[k](); } catch (e) { put({ status: 'fail', text: String(e && e.message || e).slice(0, 80) }); return; }
+    if (r && r.wait) return; // moved to their search page; carries on there
+    const res = { status: r.list.length ? 'ok' : 'none', tools: r.list, total: r.total, used: r.used, noReviews: !!r.noReviews, deals: dealsOf() };
+    if (res.tools[0] && res.tools[0].reviews > 0 && !r.noReviews) { order.toolStage = 'reviews'; order.toolPend = res; save(); location.assign(res.tools[0].url); return; }
+    order.done = true; save(); put(res);
+  }
   // general fallback for any other page: find boxes labeled length / quantity
   async function generic() {
     await sleep(2500);
@@ -818,6 +935,6 @@
     try { const [ok, msg] = await (key ? sites[key]() : generic()); finish(ok, msg); }
     catch (e) { finish(false, 'something on this page changed (' + (e && e.message || e) + '). Enter ' + qty + ' × ' + lenTxt(up(len, 1 / 16)) + '.'); }
   }
-  const go = () => (order.shipStage && ticket ? shipStage() : order.done ? null : run());
+  const go = () => (order.kind === 'tool' ? (order.done ? null : toolRun()) : order.shipStage && ticket ? shipStage() : order.done ? null : run());
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(go, 800)); else setTimeout(go, 800);
 })();
