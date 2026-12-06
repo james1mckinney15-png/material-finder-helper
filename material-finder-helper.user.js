@@ -932,7 +932,7 @@
     'travers.com': async () => {
       const cards = await waitFor(() => { const c = $$('.list-item'); return c.length && c; }, 20000); if (!cards) return { total: 0, used: [], list: [] };
       const total = +((document.body.innerText.match(/([\d,]+)\s+items/) || [])[1] || '0').replace(/,/g, '') || cards.length;
-      const list = cards.map(c => { const a = $('a[href*="/product/"]', c), title = a ? a.textContent.trim() : '', tx = c.innerText.replace(/\s+/g, ' ');
+      const list = cards.map(c => { const a = $$('a[href*="/product/"]', c).sort((x, y) => y.textContent.trim().length - x.textContent.trim().length)[0], title = a ? a.textContent.trim() : '', tx = c.innerText.replace(/\s+/g, ' ');
         const ps = $$('.price-plp, .price', c).map(e => money1(e.innerText)).filter(x => x > 0), pack = /Unit Of Measure:\s*Pack/i.test(tx) ? +((title.match(/(\d+)\s*(?:Piece|Pc\.?|Pcs)\b/i) || [])[1] || 0) : 0;
         const price = ps.length ? Math.min(...ps) : 0, tbl = {}; const fc = tx.match(/Finish Coating:\s*([^:]+?)\s+(?:Size|MSRP|UOM|\$)/i); if (fc) tbl['Coating'] = fc[1];
         return { url: a ? a.href : '', title, brand: (tx.match(/Brand:\s*(.+?)\s+Unit Of Measure/i) || [])[1] || '', part: (tx.match(/Item #\s*(\S+)/) || [])[1] || '', mfr: '',
