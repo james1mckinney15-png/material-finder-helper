@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.9.2
+// @version      1.10.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper, and finds tools for the Tool Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -24,6 +24,8 @@
 // @match        *://*.mcmaster.com/*
 // @match        *://*.mscdirect.com/*
 // @match        *://*.grainger.com/*
+// @match        *://*.travers.com/*
+// @match        *://*.lakeshorecarbide.com/*
 // @match        *://*.alro.com/*
 // @match        *://getmetals.com/*
 // @match        *://*.getmetals.com/*
@@ -60,7 +62,7 @@
         return u.slice(0, i) + '#mf=' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { return u; } };
     const openTab = (url, opts) => { const t = GM_openInTab(stamp(url), opts); try { mine.add(t); t.onclose = () => mine.delete(t); } catch (e) {} return t; };
     // only open tabs on the vendor sites this helper already works on, whatever page asks
-    const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|mscdirect|grainger|alro|getmetals)\.com$/;
+    const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|mscdirect|grainger|travers|lakeshorecarbide|alro|getmetals)\.com$/;
     const okUrl = u => { try { const x = new URL(u); return x.protocol === 'https:' && VENDORS.test(x.hostname); } catch (e) { return false; } };
     const post = m => window.postMessage(Object.assign({ mfHelper: true }, m), '*');
     const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
@@ -922,6 +924,49 @@
       for (const c of list.slice(0, 8)) { try { const pd = await toolDoc(c.url); const tbl = {}; pd.querySelectorAll('dt').forEach(dt => { const dd = dt.nextElementSibling; if (dd && dd.tagName === 'DD') tbl[dt.textContent.trim()] = dd.textContent.trim(); });
         c.title = (pd.title || c.title).split(' - ')[0]; c.specs = specsOf(c.title + ' ' + ((pd.body.textContent.match(/"name":"([^"]{0,200})/) || [])[1] || ''), Object.assign({}, c.tbl, tbl)); } catch (e) {} delete c.tbl; }
       list.forEach(c => delete c.tbl);
+      return { total: list.length, used: [], list: rankTools(list), noReviews: true };
+    },
+    // Travers Tool (checked Dec 6 2026): search results draw in the browser, 15 to a page, no price sort.
+    // Each card: title link, Item #, Brand, Unit Of Measure (Each or Pack), Finish Coating, then MSRP and their price.
+    'travers.com': async () => {
+      const cards = await waitFor(() => { const c = $$('.list-item'); return c.length && c; }, 20000); if (!cards) return { total: 0, used: [], list: [] };
+      const total = +((document.body.innerText.match(/([\d,]+)\s+items/) || [])[1] || '0').replace(/,/g, '') || cards.length;
+      const list = cards.map(c => { const a = $('a[href*="/product/"]', c), title = a ? a.textContent.trim() : '', tx = c.innerText.replace(/\s+/g, ' ');
+        const ps = $$('.price-plp, .price', c).map(e => money1(e.innerText)).filter(x => x > 0), pack = /Unit Of Measure:\s*Pack/i.test(tx) ? +((title.match(/(\d+)\s*(?:Piece|Pc\.?|Pcs)\b/i) || [])[1] || 0) : 0;
+        const price = ps.length ? Math.min(...ps) : 0, tbl = {}; const fc = tx.match(/Finish Coating:\s*([^:]+?)\s+(?:Size|MSRP|UOM|\$)/i); if (fc) tbl['Coating'] = fc[1];
+        return { url: a ? a.href : '', title, brand: (tx.match(/Brand:\s*(.+?)\s+Unit Of Measure/i) || [])[1] || '', part: (tx.match(/Item #\s*(\S+)/) || [])[1] || '', mfr: '',
+          price: pack > 1 ? Math.round(price / pack * 100) / 100 : price, mult: pack > 1 ? pack : 1, stock: !/out of stock/i.test(tx), reviews: 0, specs: specsOf(title, tbl) }; }).filter(c => c.url);
+      return { total, used: [], list: rankTools(list), noReviews: true };
+    },
+    // LakeShore Carbide (checked Dec 6 2026): makes and sells its own carbide tools. No usable search, so the shopper reads the
+    // category for the tool type: category pages list sub-categories (.category-list-item h5 a), those list products
+    // (.product-list-item, h5 a = name, .product-list-cost-value = price). Product pages say "1/2 Dia. 1.0 Flute Length 1/2 Shank 3.0 OAL".
+    'lakeshorecarbide.com': async () => {
+      const CATS = { 'Square end mill': ['reglengthendmills', 'stubendmills', 'longlengthendmills', '6fluteendmills', '45and60degreehelixendmills', 'variableflute-1', 'hardmillingendmills', 'metricendmills'],
+        'Ball end mill': ['ballnoseendmills'], 'Corner radius end mill': ['cornerradiusendmills'], 'Roughing end mill': ['roughingendmills', 'tasrougher'], 'Chamfer mill': ['chamfermills'],
+        'Drill': ['drills'], 'Spot drill': ['spotdrillscarbide'], 'Center drill': ['centerdrillscomb'], 'Reamer': ['reamers-2'], 'Countersink': ['countersinks'], 'Thread mill': ['threadmills'] };
+      const cats = CATS[TOOL.type]; if (!cats) return { total: 0, used: [], list: [] };
+      const seen = new Set(), items = [];
+      const walk = async (path, label, depth) => { if (seen.has(path) || seen.size > 40) return; seen.add(path); let d; try { d = await toolDoc(path); } catch (e) { return; }
+        const subs = [...d.querySelectorAll('.category-list-item h5 a')].map(a => [a.getAttribute('href'), a.textContent.trim()]);
+        d.querySelectorAll('.product-list-item').forEach(it => { const a = it.querySelector('h5 a'), pr = it.querySelector('.product-list-cost-value'); if (!a || !pr) return;
+          items.push({ url: new URL(a.getAttribute('href'), location.href).href, name: a.textContent.trim(), cat: label, price: money1(pr.textContent) || 0 }); });
+        if (depth < 2) for (const [h, t] of subs) if (h && /\.aspx$/i.test(h)) await walk(h.startsWith('/') ? h : '/' + h, label + ' ' + t, depth + 1); };
+      for (const c of cats) await walk('/' + c + '.aspx', '', 0);
+      // every LakeShore tool is solid carbide; the category name carries the coating and the end shape
+      const kind = { 'Ball end mill': /ball/i, 'Corner radius end mill': /radius/i }[TOOL.type], notSq = TOOL.type === 'Square end mill' ? /ball|radius|chamfer|rougher|roughing/i : null;
+      let list = items.filter((x, i, a) => a.findIndex(y => y.url === x.url) === i).filter(x => x.price > 0).map(x => { const t = x.name + ' ' + x.cat;
+        return { url: x.url, title: x.name, brand: 'LakeShore', part: '', mfr: '', price: x.price, stock: true, reviews: 0, mult: 1, _t: t, specs: specsOf(t + ' Solid Carbide', {}) }; })
+        .filter(c => (!kind || kind.test(c._t)) && (!notSq || !notSq.test(c._t)));
+      // read the product pages of the likely ones (diameter right, cheapest first) for flute length, shank, overall length, helix and part number
+      const dq = TOOL.specs.find(x => x.k === 'dia'), want = dq ? numIn(dq.v) : NaN;
+      const likely = list.filter(c => !isFinite(want) || c.specs.dia === undefined || Math.abs(c.specs.dia - want) < tolOf('dia') + 1e-6).sort((a, b) => a.price - b.price).slice(0, 12);
+      for (const c of likely) { try { const pd = await toolDoc(c.url); pd.querySelectorAll('script,style').forEach(e => e.remove()); const tx = pd.body.textContent.replace(/\s+/g, ' ');
+        const m = tx.match(/([\d./ -]*\d)\s*(?:mm\s*)?Dia\.?\s+([\d./ -]*\d)\s*(?:mm\s*)?(?:Flute|LOC|Length of Cut)[^\d]{0,12}([\d./ -]*\d)\s*(?:mm\s*)?Shank\s+([\d./ -]*\d)\s*(?:mm\s*)?OAL/i);
+        const tbl = {}; if (m) { tbl['Length of Cut'] = m[2]; tbl['Shank Diameter'] = m[3]; tbl['Overall Length'] = m[4]; }
+        const hx = tx.match(/(\d{2})\s*degree helix/i); if (hx) tbl['Helix Angle'] = hx[1]; c.part = (tx.match(/Part Number:\s*(\S+)/i) || [])[1] || '';
+        c.specs = specsOf(c._t + ' Solid Carbide', tbl); } catch (e) {} }
+      list.forEach(c => delete c._t);
       return { total: list.length, used: [], list: rankTools(list), noReviews: true };
     }
   };
