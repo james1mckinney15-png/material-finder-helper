@@ -834,7 +834,7 @@
     o.rstyle = /spiral flute/i.test(t) ? 'spiral flute' : /straight flute/i.test(t) ? 'straight flute' : undefined;
     const er = t.match(/\bER\s?-?(8|11|16|20|25|32|40|50)\b/i); if (er) o.series = 'er' + er[1];
     const tp = t.match(/\b(CAT\s?40|CAT\s?50|BT\s?30|BT\s?40|HSK\s?-?63\s?A?|R8|NMTB\s?40)\b/i); if (tp) o.taper = tp[1].replace(/[\s-]/g, '').toLowerCase();
-    const cd = t.match(/(?:^|\s)#\s?(\d)\b(?!-)/); if (cd && /center drill|combined drill/i.test(t)) o.cdsize = '#' + cd[1];
+    const cd = t.match(/(?:^|\s)#\s?(\d{1,2})\b(?!-)/); if (cd && /center drill|combined drill/i.test(t)) o.cdsize = '#' + cd[1];
     o.bmat = /carbide/i.test(t) ? 'carbide' : /heavy metal|tungsten/i.test(t) ? 'heavy metal' : /\bsteel\b/i.test(t) ? 'steel' : undefined;
     const iso = t.match(/\b([CDKRSTVW][A-Z]{3})\s*-?\s*(\d{3,6})/); if (iso) o.iso = (iso[1] + iso[2]).toLowerCase();
     const th = t.match(/(#\d+-\d+|\d+\/\d+-\d+|\d+-\d+|M\d+(?:\.\d+)?\s*x\s*[\d.]+)/i); if (th) o.thread = th[1].replace(/\s+/g, '').toLowerCase();
