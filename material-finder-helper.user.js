@@ -813,7 +813,7 @@
     const inch = re => { const m = t.match(re); return m ? numIn(m[1]) : undefined; };
     o.dia = inch(/([\d./ -]+)"\s*(?:Diam?\b|Diameter\b|Mill Dia)/i); if (o.dia === undefined && /drill|reamer|collet|countersink|spot|counterbore|saw|holder/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/); // drill titles often start with the size
     o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
-    o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i);
+    o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i); if (o.radius === undefined) o.radius = inch(/(\.\d+|\d+\/\d+)\s*(?:in\.?\s*)?(?:CORNER RADIUS|CORNER RAD|CR)\b/i);
     const fl = t.match(/(\d+)\s*Flutes?\b/i); if (fl) o.flutes = +fl[1];
     const hx = t.match(/(\d+(?:-\d+)?)\s*deg\s*Helix/i); if (hx) o.helix = hx[1];
     o.material = /solid carbide|\bcarbide\b/i.test(t) ? 'carbide' : /cobalt/i.test(t) ? 'cobalt' : /high speed steel|\bhss\b/i.test(t) ? 'hss' : undefined;
@@ -830,6 +830,7 @@
     o.gage = inch(/([\d./ -]+)"\s*Gage Length/i); o.reach = inch(/([\d./ -]+)"\s*(?:Reach|Length Below Shank|LBS)\b/i); o.minbore = inch(/([\d./ -]+)"\s*Min(?:imum)?\.? Bore/i);
     const tt = t.match(/(\d+)\s*Teeth/i); if (tt) o.teeth = tt[1];
     const an = t.match(/(\d{2,3})\s*(?:°|deg)\s*(?:Included|Chamfer|Countersink)?\s*(?:Angle)?/i); if (an && !/point/i.test(t.slice(an.index, an.index + 30))) o.angle = an[1];
+    if (o.point === undefined && o.angle && /spot|center drill/i.test(t)) o.point = +o.angle;
     o.rstyle = /spiral flute/i.test(t) ? 'spiral flute' : /straight flute/i.test(t) ? 'straight flute' : undefined;
     const er = t.match(/\bER\s?-?(8|11|16|20|25|32|40|50)\b/i); if (er) o.series = 'er' + er[1];
     const tp = t.match(/\b(CAT\s?40|CAT\s?50|BT\s?30|BT\s?40|HSK\s?-?63\s?A?|R8|NMTB\s?40)\b/i); if (tp) o.taper = tp[1].replace(/[\s-]/g, '').toLowerCase();
@@ -944,7 +945,7 @@
     'lakeshorecarbide.com': async () => {
       const CATS = { 'Square end mill': ['reglengthendmills', 'stubendmills', 'longlengthendmills', '6fluteendmills', '45and60degreehelixendmills', 'variableflute-1', 'hardmillingendmills', 'metricendmills'],
         'Ball end mill': ['ballnoseendmills'], 'Corner radius end mill': ['cornerradiusendmills'], 'Roughing end mill': ['roughingendmills', 'tasrougher'], 'Chamfer mill': ['chamfermills'],
-        'Drill': ['drills'], 'Spot drill': ['spotdrillscarbide'], 'Center drill': ['centerdrillscomb'], 'Reamer': ['reamers-2'], 'Countersink': ['countersinks'], 'Thread mill': ['threadmills'] };
+        'Spot drill': ['spotdrillscarbide'], 'Center drill': ['centerdrillscomb'], 'Countersink': ['countersinks'], 'Thread mill': ['threadmills'] };
       const cats = CATS[TOOL.type]; if (!cats) return { total: 0, used: [], list: [] };
       const seen = new Set(), items = [];
       const walk = async (path, label, depth) => { if (seen.has(path) || seen.size > 40) return; seen.add(path); let d; try { d = await toolDoc(path); } catch (e) { return; }
@@ -952,7 +953,7 @@
         d.querySelectorAll('.product-list-item').forEach(it => { const a = it.querySelector('h5 a'), pr = it.querySelector('.product-list-cost-value'); if (!a || !pr) return;
           items.push({ url: new URL(a.getAttribute('href'), location.href).href, name: a.textContent.trim(), cat: label, price: money1(pr.textContent) || 0 }); });
         if (depth < 2) for (const [h, t] of subs) if (h && /\.aspx$/i.test(h)) await walk(h.startsWith('/') ? h : '/' + h, label + ' ' + t, depth + 1); };
-      for (const c of cats) await walk('/' + c + '.aspx', '', 0);
+      for (const c of cats) await walk('/' + c + '.aspx', TOOL.type, 0); // the tool type rides along, so "Size #3" reads as a center drill size
       // every LakeShore tool is solid carbide; the category name carries the coating and the end shape
       const kind = { 'Ball end mill': /ball/i, 'Corner radius end mill': /radius/i }[TOOL.type], notSq = TOOL.type === 'Square end mill' ? /ball|radius|chamfer|rougher|roughing/i : null;
       let list = items.filter((x, i, a) => a.findIndex(y => y.url === x.url) === i).filter(x => x.price > 0).map(x => { const t = x.name + ' ' + x.cat;
