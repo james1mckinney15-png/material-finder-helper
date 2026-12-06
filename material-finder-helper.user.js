@@ -792,7 +792,7 @@
   const TOOL = order.tool && typeof order.tool === 'object' ? order.tool : null;
   const TOOLSPEC = {
     dia: /^(mill|drill bit|milling|cutting|reamer|tool)?\s*(diameter|size|dia)\b.*\(inch\)$|^(mill|milling|drill bit|cutting) diameter$|^drill bit size \(inch\)$/i,
-    flutes: /^number of flutes$/i, material: /material$/i, coating: /^coating/i, loc: /^length of cut( \(inch\))?$/i,
+    flutes: /^number of flutes$/i, material: /^(end mill|drill bit|tap|reamer|tool|cutting tool|insert)?\s*material$/i, coating: /^coating/i, loc: /^length of cut( \(inch\))?$/i,
     oal: /^overall length( \(inch\))?$/i, shank: /^shank diameter( \(inch\))?$/i, helix: /^helix angle$/i, radius: /corner radius( \(inch\))?$/i,
     thread: /^thread size$/i, point: /^point angle$/i
   };
@@ -849,7 +849,12 @@
       // narrow with their own filters, one must-match spec at a time
       for (const sp of TOOL.specs.filter(x => x.must && TOOLSPEC[x.k])) {
         const want = numIn(sp.v), hit = refine(d).find(f => TOOLSPEC[sp.k].test(f.name) && (isFinite(want) && /\d/.test(f.val) && !/[a-z]{3,}/i.test(f.val) ? Math.abs(numIn(f.val) - want) < 0.0006 : norm(f.val) === norm(sp.v) || norm(f.val).includes(norm(sp.v))));
-        if (hit) { d = await toolDoc(hit.href); used.push(sp.k); } }
+        if (hit) { d = await toolDoc(hit.href); used.push(sp.k); continue; }
+        // their filter lists only show the first few values: build the filter link ourselves from the facet name they use
+        const names = [...new Set(refine(d).map(f => f.name))], dec = names.find(n => /\(decimal inch\)$/i.test(n) && TOOLSPEC[sp.k].test(n.replace(/\(decimal inch\)/i, '(Inch)')));
+        const any = refine(d)[0]; // any filter link carries the filters already applied
+        if (dec && isFinite(want) && any) { const u = new URL(any.href); const r = (u.searchParams.get('refinements') || '').split('--').slice(0, -1).concat(dec + ':' + want.toFixed(4)).join('--'); u.searchParams.set('refinements', r);
+          const d2 = await toolDoc(u.href); const n2 = +(((d2.body.textContent.match(/([\d,]+) items? returned/) || [])[1] || '0').replace(/,/g, '')); if (n2 > 0) { d = d2; used.push(sp.k); } } }
       const total = +(((d.body.textContent.match(/([\d,]+) items? returned/) || [])[1] || '0').replace(/,/g, ''));
       const cards = d => { const seen = new Set(), out = [];
         d.querySelectorAll('a[href^="/product/details/"] img').forEach(im => { const a = im.closest('a'), href = a.getAttribute('href'); if (seen.has(href)) return; seen.add(href);
