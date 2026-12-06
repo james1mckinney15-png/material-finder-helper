@@ -956,16 +956,18 @@
       // every LakeShore tool is solid carbide; the category name carries the coating and the end shape
       const kind = { 'Ball end mill': /ball/i, 'Corner radius end mill': /radius/i }[TOOL.type], notSq = TOOL.type === 'Square end mill' ? /ball|radius|chamfer|rougher|roughing/i : null;
       let list = items.filter((x, i, a) => a.findIndex(y => y.url === x.url) === i).filter(x => x.price > 0).map(x => { const t = x.name + ' ' + x.cat;
-        return { url: x.url, title: x.name, brand: 'LakeShore', part: '', mfr: '', price: x.price, stock: true, reviews: 0, mult: 1, _t: t, specs: specsOf(t + ' Solid Carbide', {}) }; })
+        const sp = specsOf(t + ' Solid Carbide', {}); if (sp.dia === undefined) { const m = x.name.match(/^\s*(\.\d+|\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?)\s*(mm)?\b/i); if (m) sp.dia = m[2] ? numIn(m[1]) / 25.4 : numIn(m[1]); } // "1/8\" CARBIDE STUB...", ".162 DIA."
+        return { url: x.url, title: x.name, brand: 'LakeShore', part: '', mfr: '', price: x.price, stock: true, reviews: 0, mult: 1, _t: t, specs: sp }; })
         .filter(c => (!kind || kind.test(c._t)) && (!notSq || !notSq.test(c._t)));
       // read the product pages of the likely ones (diameter right, cheapest first) for flute length, shank, overall length, helix and part number
       const dq = TOOL.specs.find(x => x.k === 'dia'), want = dq ? numIn(dq.v) : NaN;
-      const likely = list.filter(c => !isFinite(want) || c.specs.dia === undefined || Math.abs(c.specs.dia - want) < tolOf('dia') + 1e-6).sort((a, b) => a.price - b.price).slice(0, 12);
+      const fitsD = c => isFinite(want) && c.specs.dia !== undefined && Math.abs(c.specs.dia - want) < tolOf('dia') + 1e-6;
+      const likely = list.filter(c => !isFinite(want) || c.specs.dia === undefined || fitsD(c)).sort((a, b) => (fitsD(b) - fitsD(a)) || a.price - b.price).slice(0, 12);
       for (const c of likely) { try { const pd = await toolDoc(c.url); pd.querySelectorAll('script,style').forEach(e => e.remove()); const tx = pd.body.textContent.replace(/\s+/g, ' ');
         const m = tx.match(/([\d./ -]*\d)\s*(?:mm\s*)?Dia\.?\s+([\d./ -]*\d)\s*(?:mm\s*)?(?:Flute|LOC|Length of Cut)[^\d]{0,12}([\d./ -]*\d)\s*(?:mm\s*)?Shank\s+([\d./ -]*\d)\s*(?:mm\s*)?OAL/i);
-        const tbl = {}; if (m) { tbl['Length of Cut'] = m[2]; tbl['Shank Diameter'] = m[3]; tbl['Overall Length'] = m[4]; }
+        const tbl = {}; if (m) { tbl['Mill Diameter'] = m[1]; tbl['Length of Cut'] = m[2]; tbl['Shank Diameter'] = m[3]; tbl['Overall Length'] = m[4]; }
         const hx = tx.match(/(\d{2})\s*degree helix/i); if (hx) tbl['Helix Angle'] = hx[1]; c.part = (tx.match(/Part Number:\s*(\S+)/i) || [])[1] || '';
-        c.specs = specsOf(c._t + ' Solid Carbide', tbl); } catch (e) {} }
+        const d0 = c.specs.dia; c.specs = specsOf(c._t + ' Solid Carbide', tbl); if (c.specs.dia === undefined) c.specs.dia = d0; } catch (e) {} }
       list.forEach(c => delete c._t);
       return { total: list.length, used: [], list: rankTools(list), noReviews: true };
     }
