@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.5.6
+// @version      1.6.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -126,7 +126,7 @@
     const show = () => { const b = document.createElement('div'); b.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;background:' + (order.ok ? '#15191e' : '#7a1f17') + ';color:#fff;font:14px/1.4 system-ui,sans-serif;padding:12px 14px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3)'; b.textContent = order.msg; b.onclick = () => b.remove(); document.body.append(b); setTimeout(() => b.remove(), 20000); };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
   }
-  if (!order || order.done || Date.now() - order.at > 30 * 60 * 1000) return; // only within 30 min of opening the link
+  if (!order || (order.done && !order.shipStage) || Date.now() - order.at > 30 * 60 * 1000) return; // only within 30 min of opening the link
   // Price-check tabs open in the background, where Chrome pauses page drawing and many shops wait for the tab to be seen.
   // Tell the page it is visible and keep its animation frames running so it loads like a normal tab.
   if (order.price) {
@@ -213,9 +213,9 @@
     'allmetalsinc.com': () => { const t = pageText(); const base = t.match(/Regular price\s*\$\s*([\d,]+\.\d\d)/); if (!base) return null; let each = +base[1].replace(/,/g, '');
       const tiers = [...t.matchAll(/Buy (\d+)\+/g)].map(m => +m[1]), dp = (t.match(/Discount Price([^\n]*)/) || [])[1]; const dprices = dp ? [...dp.matchAll(/\$\s*([\d,]+\.\d\d)/g)].map(m => +m[1].replace(/,/g, '')) : [];
       tiers.forEach((n, i) => { if (qty >= n && dprices[i]) each = dprices[i]; }); return { total: Math.round(each * qty * 100) / 100, each }; },
-    'speedymetals.com': () => { const t = pageText(); const m = t.match(/By the Inch[\s\S]{0,120}?Base Price:\s*\$\s*([\d,]+\.\d\d)/); if (!m) return null; const perIn = +m[1].replace(/,/g, ''), each = Math.round(perIn * up(len, 1 / 16) * 100) / 100;
+    'speedymetals.com': () => { const t = pageText(); const m = t.match(/By the Inch[\s\S]{0,120}?Base Price:\s*\$\s*([\d,]+\.\d\d)/); if (!m) return null; const perIn = +m[1].replace(/,/g, ''), each = Math.round(perIn * Math.ceil(up(len, 1 / 16) - 1e-9) * 100) / 100; // their cart bills each piece in whole inches (checked Dec 5 2026)
       const sticks = [...t.matchAll(/\n(\d+)"\s*\nPlus or Minus ([\d\/ -]+)"[\s\S]{0,40}?Price:\s*\$\s*([\d,]+\.\d\d)/g)].map(x => ({ L: +x[1] - (nums(x[2].replace('-', ' '))[0] || 0), price: +x[3].replace(/,/g, ''), nominal: +x[1] }));
-      return { total: Math.round(each * qty * 100) / 100, each, est: true, sticks, note: 'Speedy lists $' + perIn.toFixed(2) + ' per inch; the exact price and any cut charge show in their cart.' }; },
+      return { total: Math.round(each * qty * 100) / 100, each, est: true, sticks, note: 'Speedy lists $' + perIn.toFixed(2) + ' per inch and bills each piece in whole inches; any cut charge shows in their cart.' }; },
     'noxmetals.com': () => { const t = pageText(); const tot = t.match(/Regular total\s*\$\s*([\d,]+\.\d\d)/), ea = t.match(/\$\s*([\d,]+\.\d\d)\s*for 1 piece/); if (!tot) return null;
       const total = +tot[1].replace(/,/g, ''), each = ea ? +ea[1].replace(/,/g, '') : null; if (each && Math.abs(total - each) < 0.005 && qty > 1) return null;
       const sticks = [...t.matchAll(/(\d+)\s*[″"]\s*\n?\s*\$\s*([\d,]+\.\d\d)/g)].map(x => ({ L: +x[1], price: +x[2].replace(/,/g, '') })).filter(x => x.L >= 24);
@@ -266,6 +266,12 @@
     if (res.status === 'ok') { let p = null; for (let i = 0; i < 20 && !(p && p.total); i++) { await sleep(1000); p = readPriceFull(); }
       if (p && p.total) { res.price = p.total; res.each = p.each || r2(p.total / qty); if (p.est) res.est = true; if (p.note) res.note = p.note; if (p.label) res.label = p.label; if (p.others && p.others.length) res.others = p.others; if (p.opts && p.opts.length) res.opts = p.opts; } else res.price = null; if (!p && /ryerson/.test(location.hostname) && /log ?in|sign ?in/i.test(document.body.innerText.slice(0, 3000))) res.status = 'login'; }
     if (res.status === 'ok' && !res.price && !ticket.keep) res.status = 'open';
+    if (order.ship && res.status === 'ok' && res.price) {
+      const k = Object.keys(SHIP).find(d => location.hostname === d || location.hostname.endsWith('.' + d)); let s = null;
+      try { s = k ? await SHIP[k]() : { status: 'none' }; } catch (e) { s = { status: 'fail', text: String(e && e.message || e).slice(0, 80) }; }
+      if (s && s.stage) { order.pend = res; order.shipStage = s.stage; save(); location.assign(s.stage); return; } // carries on in their cart
+      res.ship = s; if (s && s.cartTotal && res.price && Math.abs(s.cartTotal - res.price) > 0.5) res.note = ((res.note || '') + ' Their cart showed $' + s.cartTotal.toFixed(2) + ' for this order before checkout.').trim();
+    }
     try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {}
     if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500);
   }
@@ -651,6 +657,96 @@
       return [true, (picked.length ? picked.join(' × ') + ', ' : '') + lenTxt(l) + ' × ' + qty + ' filled in.'];
     }
   };
+
+  // ---------- real shipping (asked for by Material Shopper with order.ship) ----------
+  // Puts this order in the vendor's cart, reads their shipping quote for the shop's ZIP, then takes that line back out.
+  // It never checks out. If the cart already holds other things it stops, since their quote would cover those too.
+  // How each cart quotes was checked by hand on Dec 5 2026.
+  const SHIPTO = { zip: '38002', city: 'Arlington', state: 'TN' };
+  const ratesOf = list => { const r = list.filter(x => x && x.price != null && isFinite(x.price) && !/will ?call|pick ?up|our location|collect|unavailable|your .*account/i.test(x.name));
+    if (!r.length) return null; const gr = r.filter(x => /ground|truck|freight|ltl/i.test(x.name)), best = (gr.length ? gr : r).slice().sort((a, b) => a.price - b.price)[0];
+    return { cost: best.price, name: best.name.replace(/\s+/g, ' ').trim().slice(0, 40), rates: r.slice(0, 8).map(x => ({ name: x.name.replace(/\s+/g, ' ').trim().slice(0, 40), price: x.price })) }; };
+  const docOf = async (u, init) => new DOMParser().parseFromString(await (await fetch(u, Object.assign({ credentials: 'same-origin' }, init || {}))).text(), 'text/html');
+  const clickAdd = async (root) => { const b = await waitFor(() => $$('button,input[type=submit],a', root || document).find(x => vis(x) && /add to cart/i.test(x.innerText || x.value || '')), 6000); if (!b) return false; b.click(); return true; };
+  // add with the button in the cut-to-size box, wait until their cart shows the line, then go on in the cart page
+  async function addThenCart(cart, line, btnSel) {
+    const n = async () => $$(line, await docOf(cart)).length;
+    if (await n()) return { status: 'busy' };
+    for (let tries = 0; tries < 2; tries++) {
+      const b = $$(btnSel).find(vis); if (b) b.click(); else if (!await clickAdd($$('.modal').find(vis))) return { status: 'fail', text: 'add-to-cart button not found' };
+      for (let i = 0; i < 12; i++) { await sleep(1000); if (await n()) return { stage: cart }; }
+    }
+    return { status: 'fail', text: 'their cart did not take the order' };
+  }
+  const SHIP = {
+    // their cart quotes by ZIP, city and state with one form post, so all of it runs from here
+    'midweststeelsupply.com': async () => {
+      const keys = d => $$('#formUpdateCart input[name^="remove["]', d).map(i => i.name);
+      const before = keys(await docOf('/store/cart.php')); if (before.length) return { status: 'busy' };
+      const f = $('#CWformAddToCart'); if (!f) return { status: 'fail', text: 'add-to-cart form not found' };
+      const fd = new FormData(f); fd.set('cartsubmit', '1'); await fetch(f.action, { method: 'POST', body: fd, credentials: 'same-origin' });
+      const cd = await docOf('/store/cart.php'); const added = keys(cd).filter(k => !before.includes(k));
+      let out = null;
+      try { const cf = $('form[action*=CWshipEstimate]', cd); if (cf) { const q = new FormData(cf); q.set('shipzip', SHIPTO.zip); q.set('shipcity', SHIPTO.city); q.set('shipstate', SHIPTO.state); q.set('customer_dock', '1'); q.delete('customer_residential'); q.set('submitZip', 'Get Rates');
+        const rd = await docOf('/store/cart.php', { method: 'POST', body: q });
+        out = ratesOf($$('.CWshipOption:not(.cw-ship-hidden)', rd).map(e => { const n = $('.CWshipName', e); const t = e.textContent.replace(/\s+/g, ' ').trim(); return { name: (n ? n.textContent : t.split('$')[0]).trim(), price: money1(t) }; })); } }
+      finally { for (const k of added) { const d2 = await docOf('/store/cart.php'); const u = new FormData($('#formUpdateCart', d2)); [...u.keys()].filter(x => /^remove\[/.test(x)).forEach(x => u.delete(x)); u.set(k, 'Delete'); await fetch('/store/cart.php', { method: 'POST', body: u, credentials: 'same-origin' }); } }
+      return out ? Object.assign({ status: 'ok' }, out) : { status: 'fail', text: 'no shipping rates came back' };
+    },
+    // Shopify store: add with their button, ask the cart API for rates, remove the line by its key
+    'allmetalsinc.com': async () => {
+      const before = await (await fetch('/cart.js')).json(); if (before.item_count) return { status: 'busy' };
+      if (!await clickAdd()) return { status: 'fail', text: 'add-to-cart button not found' };
+      let c = null; for (let i = 0; i < 20; i++) { await sleep(500); c = await (await fetch('/cart.js')).json(); if (c.item_count) break; }
+      let out = null;
+      try { if (c && c.item_count) { const qs = 'shipping_address[zip]=' + SHIPTO.zip + '&shipping_address[country]=United%20States&shipping_address[province]=Tennessee';
+        for (let i = 0; i < 4 && !out; i++) { const r = await (await fetch('/cart/shipping_rates.json?' + qs)).json().catch(() => null); if (r && Array.isArray(r.shipping_rates)) out = ratesOf(r.shipping_rates.map(x => ({ name: x.name, price: +x.price }))); if (!out) await sleep(1500); } } }
+      finally { const now = await (await fetch('/cart.js')).json(); for (const it of now.items || []) await fetch('/cart/change.js', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: it.key, quantity: 0 }) }); }
+      return out ? Object.assign({ status: 'ok', cartTotal: c && c.total_price ? c.total_price / 100 : 0 }, out) : { status: 'fail', text: 'no shipping rates came back' };
+    },
+    // these two quote on their cart page: add here, then carry on in the cart (see shipStage below)
+    'metalsdepot.com': async () => addThenCart('/catalog/cart', 'a.removeFromCart', '#add-to-cart-custom'),
+    'onlinemetals.com': async () => addThenCart('/en/cart', 'a.js-remove-entry', '.js_custom_cut_addtocart')
+  };
+  // on the cart page: read the quote, remove the line that was added, then hand the price and shipping back
+  const CART = {
+    'metalsdepot.com': async () => {
+      const calc = await waitFor(() => $$('button,a').find(b => vis(b) && /calculate shipping/i.test(b.innerText)), 10000); if (calc) calc.click();
+      const z = await waitFor(() => { const e = $('#shipping_postal_code'); return vis(e) && e; }, 8000); if (!z) return { status: 'fail', text: 'shipping calculator not found' };
+      setVal(z, SHIPTO.zip); const t = $('#shipping-address-type'); if (t) setVal(t, 'business');
+      const rows = await waitFor(() => { const r = $$('.shipping-calc-row').filter(e => /\$\s*[\d,]+\.\d\d/.test(e.textContent)); return r.length && r; }, 25000);
+      const out = rows ? ratesOf(rows.map(e => { const n = $('.shipping-calc-option-name', e); return { name: (n ? n.textContent : e.textContent.split('$')[0]).trim(), price: money1(e.textContent) }; })) : null;
+      for (const h of [...new Set($$('a.removeFromCart').map(a => a.href))]) { try { await fetch(h, { credentials: 'same-origin' }); } catch (e) {} }
+      return out ? Object.assign({ status: 'ok' }, out) : { status: 'fail', text: 'no shipping rates came back' };
+    },
+    'onlinemetals.com': async () => {
+      const read = () => { const l = $$('#shipping-options .dropdown-menu label').map(e => e.textContent.replace(/\s+/g, ' ').trim()).filter(x => /\$/.test(x)); return l.length && l; };
+      let l = await waitFor(read, 6000);
+      if (!l && (order.zipTries || 0) < 2) { const z = await waitFor(() => { const e = $('#pincodeInput'); return vis(e) && e; }, 8000);
+        if (z) { order.zipTries = (order.zipTries || 0) + 1; save(); setVal(z, SHIPTO.zip); let b = z; let btn = null; for (let i = 0; i < 4 && b && !btn; i++) { b = b.parentElement; btn = b && $$('button,a,input[type=button],input[type=submit]', b).find(x => /update/i.test(x.innerText || x.value || '')); }
+          if (btn) { btn.click(); l = await waitFor(read, 15000); } } }
+      const out = l ? ratesOf(l.map(x => ({ name: x.replace(/^\$\s*[\d,]+\.\d\d\s*-\s*/, ''), price: money1(x) }))) : null;
+      const res = out ? Object.assign({ status: 'ok' }, out) : { status: 'fail', text: 'no shipping rates came back' };
+      // removing the line reloads the page, so keep the answer and hand it back after the reload (shipStage 'report')
+      const rm = $$('a.js-remove-entry'); if (rm.length !== 1) return res;
+      order.shipOut = res; order.shipLine = 'a.js-remove-entry'; order.shipStage = 'report'; save(); rm[0].click(); return { pending: true };
+    }
+  };
+  async function shipStage() {
+    let s = null;
+    if (order.shipStage === 'report') { // back after removing the added line: make sure it is gone, then answer
+      await sleep(2500); const left = $$(order.shipLine || 'none-such');
+      if (left.length === 1 && (order.rmTries || 0) < 2) { order.rmTries = (order.rmTries || 0) + 1; save(); left[0].click(); return; }
+      s = Object.assign({}, order.shipOut || { status: 'fail', text: 'lost the quote' }); if (left.length) s.left = true;
+    } else {
+      const k = Object.keys(CART).find(d => H === d || H.endsWith('.' + d));
+      try { s = k ? await CART[k]() : { status: 'fail', text: 'not a cart page' }; } catch (e) { s = { status: 'fail', text: String(e && e.message || e).slice(0, 80) }; }
+      if (s && s.pending) return; // the page reloads; this carries on from there
+    }
+    const res = Object.assign({}, order.pend || { status: 'ok' }, { ship: s }); order.shipStage = null; order.pend = null; order.shipOut = null; save();
+    try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {}
+    if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500);
+  }
   // general fallback for any other page: find boxes labeled length / quantity
   async function generic() {
     await sleep(2500);
@@ -688,5 +784,6 @@
     try { const [ok, msg] = await (key ? sites[key]() : generic()); finish(ok, msg); }
     catch (e) { finish(false, 'something on this page changed (' + (e && e.message || e) + '). Enter ' + qty + ' × ' + lenTxt(up(len, 1 / 16)) + '.'); }
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(run, 800)); else setTimeout(run, 800);
+  const go = () => (order.shipStage && ticket ? shipStage() : order.done ? null : run());
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(go, 800)); else setTimeout(go, 800);
 })();
