@@ -845,28 +845,28 @@
     'mscdirect.com': async () => {
       const refine = d => [...d.querySelectorAll('a[href*="refinements="]')].map(a => { const u = new URL(a.getAttribute('href'), location.href); const r = u.searchParams.get('refinements') || ''; const last = r.split('--').pop(); const i = last.indexOf(':');
         return { name: last.slice(0, i), val: last.slice(i + 1), href: u.href }; }).filter(x => x.name);
-      let d = await toolDoc('/browse/tn/?searchterm=' + encodeURIComponent(TOOL.q)); const used = [];
+      let cur = new URL('/browse/tn/?searchterm=' + encodeURIComponent(TOOL.q), location.href).href; let d = await toolDoc(cur); const used = [];
       // narrow with their own filters, one must-match spec at a time
       for (const sp of TOOL.specs.filter(x => x.must && TOOLSPEC[x.k])) {
         const want = numIn(sp.v), hit = refine(d).find(f => TOOLSPEC[sp.k].test(f.name) && (isFinite(want) && /\d/.test(f.val) && !/[a-z]{3,}/i.test(f.val) ? Math.abs(numIn(f.val) - want) < 0.0006 : norm(f.val) === norm(sp.v) || norm(f.val).includes(norm(sp.v))));
-        if (hit) { d = await toolDoc(hit.href); used.push(sp.k); continue; }
+        if (hit) { cur = hit.href; d = await toolDoc(cur); used.push(sp.k); continue; }
         // their filter lists only show the first few values: build the filter link ourselves from the facet name they use
         const names = [...new Set(refine(d).map(f => f.name))], dec = names.find(n => /\(decimal inch\)$/i.test(n) && TOOLSPEC[sp.k].test(n.replace(/\(decimal inch\)/i, '(Inch)')));
         const any = refine(d)[0]; // any filter link carries the filters already applied
         if (dec && isFinite(want) && any) { const u = new URL(any.href); const r = (u.searchParams.get('refinements') || '').split('--').slice(0, -1).concat(dec + ':' + want.toFixed(4)).join('--'); u.searchParams.set('refinements', r);
-          const d2 = await toolDoc(u.href); const n2 = +(((d2.body.textContent.match(/([\d,]+) items? returned/) || [])[1] || '0').replace(/,/g, '')); if (n2 > 0) { d = d2; used.push(sp.k); } } }
+          const d2 = await toolDoc(u.href); const n2 = +(((d2.body.textContent.match(/([\d,]+) items? returned/) || [])[1] || '0').replace(/,/g, '')); if (n2 > 0) { d = d2; cur = u.href; used.push(sp.k); } } }
       const total = +(((d.body.textContent.match(/([\d,]+) items? returned/) || [])[1] || '0').replace(/,/g, ''));
       const cards = d => { const seen = new Set(), out = [];
         d.querySelectorAll('a[href^="/product/details/"] img').forEach(im => { const a = im.closest('a'), href = a.getAttribute('href'); if (seen.has(href)) return; seen.add(href);
           let c = a; for (let i = 0; i < 10 && c && !/MSC#[\s\S]*\$[\d,]+\.\d\d/.test(c.textContent); i++) c = c.parentElement; if (!c) return; const tx = c.textContent.replace(/\s+/g, ' ');
           const brand = [...c.querySelectorAll('a')].map(x => x.textContent.trim()).find(x => x && x.length < 40 && !/["\d]{2}|View Alternatives|^\d+$/.test(x) && x !== im.alt) || '';
-          const rc = [...c.querySelectorAll('span')].map(x => x.textContent.trim()).find(x => /^\d+$/.test(x) && x !== (tx.match(/MSC#\s*(\d+)/) || [])[1]);
+          const rc = [...c.querySelectorAll('span.ml-2')].map(x => x.textContent.trim()).find(x => /^\d{1,5}$/.test(x)); // the review count beside the stars
           out.push({ url: new URL(href, location.href).href, title: im.alt, brand, part: (tx.match(/MSC#\s*(\d+)/) || [])[1] || '', mfr: (tx.match(/Mfr#\s*(\S+)/) || [])[1] || '',
             price: +(((tx.match(/\$([\d,]+\.\d\d)\s*\/\s*ea/) || [])[1] || '0').replace(/,/g, '')), stock: /In Stock/i.test(tx), reviews: rc ? +rc : 0, specs: specsOf(im.alt) }); });
         return out; };
-      let list = cards(d);
-      if (total > list.length && list.length) { try { const u = new URL(location.href); const pg = [...d.querySelectorAll('select option')].map(o => o.value).find(v => /page%3D2|page=2/.test(v));
-        if (pg) list = list.concat(cards(await toolDoc(decodeURIComponent(pg).replace(/^#?/, '/browse/tn/')))); } catch (e) {} }
+      // cheapest first (their own price sort), first two pages
+      const su = new URL(cur); su.searchParams.set('sortby', 'price'); su.searchParams.delete('page'); let list = cards(await toolDoc(su.href));
+      if (total > list.length && list.length) { try { su.searchParams.set('page', '2'); list = list.concat(cards(await toolDoc(su.href))); } catch (e) {} }
       return { total, used, list: rankTools(list) };
     },
     'grainger.com': async () => {
@@ -895,13 +895,16 @@
   async function toolRun() {
     const put = res => { try { GM_setValue('mfres:' + ticket.r + ':' + ticket.k, Object.assign({ at: Date.now(), url: location.href }, res)); } catch (e) {} if (!ticket.keep) setTimeout(() => { try { window.close(); } catch (e) {} }, 500); };
     if (!ticket || !TOOL) return;
-    if (order.toolStage === 'reviews') { let rv = null; try { rv = await toolReviews(); } catch (e) {} const res = order.toolPend || { status: 'ok' };
-      if (rv && res.tools && res.tools[0]) res.tools[0].rv = rv; order.toolStage = null; order.toolPend = null; order.done = true; save(); put(res); return; }
+    if (order.toolStage === 'reviews') { let rv = null; try { rv = await toolReviews(); } catch (e) {} const res = order.toolPend || { status: 'ok' }; const q = order.toolRv || [];
+      const i = q.shift(); if (rv && res.tools && res.tools[i]) res.tools[i].rv = rv;
+      if (q.length) { order.toolRv = q; order.toolPend = res; save(); location.assign(res.tools[q[0]].url); return; }
+      order.toolStage = null; order.toolPend = null; order.toolRv = null; order.done = true; save(); put(res); return; }
     const k = Object.keys(TOOLSITE).find(d => location.hostname === d || location.hostname.endsWith('.' + d)); if (!k) { put({ status: 'fail', text: 'not a tool site' }); return; }
     let r = null; try { r = await TOOLSITE[k](); } catch (e) { put({ status: 'fail', text: String(e && e.message || e).slice(0, 80) }); return; }
     if (r && r.wait) return; // moved to their search page; carries on there
     const res = { status: r.list.length ? 'ok' : 'none', tools: r.list, total: r.total, used: r.used, noReviews: !!r.noReviews, deals: dealsOf() };
-    if (res.tools[0] && res.tools[0].reviews > 0 && !r.noReviews) { order.toolStage = 'reviews'; order.toolPend = res; save(); location.assign(res.tools[0].url); return; }
+    const rvq = r.noReviews ? [] : res.tools.map((t, i) => t.reviews > 0 ? i : -1).filter(i => i >= 0).slice(0, 3);
+    if (rvq.length) { order.toolStage = 'reviews'; order.toolRv = rvq; order.toolPend = res; save(); location.assign(res.tools[rvq[0]].url); return; }
     order.done = true; save(); put(res);
   }
   // general fallback for any other page: find boxes labeled length / quantity
