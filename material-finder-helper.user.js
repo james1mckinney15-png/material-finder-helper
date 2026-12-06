@@ -814,6 +814,7 @@
     // drills and taps: the kind, as their titles name it
     o.dtype = /jobber/i.test(t) ? 'jobber length' : /screw machine|stub/i.test(t) ? 'screw machine length' : /taper length/i.test(t) ? 'taper length' : /spotting|spot drill/i.test(t) ? 'spotting' : /center drill|combined drill/i.test(t) ? 'center drill' : undefined;
     o.tstyle = /spiral point|gun tap/i.test(t) ? 'spiral point' : /spiral flute/i.test(t) ? 'spiral flute' : /thread forming|roll form|forming tap/i.test(t) ? 'thread forming' : /hand tap|straight flute/i.test(t) ? 'hand (straight flute)' : undefined;
+    o.chamfer = /semi-?bottoming/i.test(t) ? 'semi-bottoming' : /bottoming/i.test(t) ? 'bottoming' : /\bplug\b/i.test(t) ? 'plug' : /\btaper\b(?! length)/i.test(t) ? 'taper' : undefined;
     const iso = t.match(/\b([CDKRSTVW][A-Z]{3})\s*-?\s*(\d{3,6})/); if (iso) o.iso = (iso[1] + iso[2]).toLowerCase();
     const th = t.match(/(#\d+-\d+|\d+\/\d+-\d+|\d+-\d+|M\d+(?:\.\d+)?\s*x\s*[\d.]+)/i); if (th) o.thread = th[1].replace(/\s+/g, '').toLowerCase();
     if (table) Object.entries(table).forEach(([k, v]) => { const key = Object.keys(TOOLSPEC).find(x => TOOLSPEC[x].test(k.trim())); if (!key) return;
@@ -830,6 +831,7 @@
       if (got === undefined && ['grade', 'chip', 'iso', 'brand'].includes(sp.k) && o._title) { const a = norm(o._title).replace(/[^a-z0-9]/g, ''), b = norm(sp.v).replace(/[^a-z0-9]/g, ''); return { k: sp.k, st: b && a.includes(b) ? 'ok' : 'unknown', must: !!sp.must, got: '' }; }
       if (got !== undefined && got !== null && got !== '') { if (typeof got === 'number') st = Math.abs(got - numIn(sp.v)) < 0.0006 ? 'ok' : 'miss';
         else if (sp.k === 'thread') { const t = x => norm(x).replace(/\s+/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''); st = t(got) === t(sp.v) ? 'ok' : 'miss'; } // M8x1 is not M8x1.25
+        else if (['chamfer', 'dtype', 'tstyle', 'material'].includes(sp.k)) st = norm(got) === norm(sp.v) ? 'ok' : 'miss'; // semi-bottoming is not bottoming
         else { const a = norm(got), b = norm(sp.v); st = a === b || a.includes(b) || b.includes(a) ? 'ok' : 'miss'; } }
       return { k: sp.k, st, must: !!sp.must, got: got === undefined ? '' : String(got) }; });
   }
