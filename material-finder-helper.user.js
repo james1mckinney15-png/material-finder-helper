@@ -789,6 +789,7 @@
   // Checked by hand Dec 6 2026: MSC search pages carry filter links (?refinements=Name:Value--Name:Value) and the
   // listing titles spell out the specs; product pages carry PowerReviews reviews. Grainger search shows product cards
   // with a spec list, price and arrival date; its product pages state the flute count and full specs, no reviews.
+  const TOOL = order.tool && typeof order.tool === 'object' ? order.tool : null;
   const TOOLSPEC = {
     dia: /^(mill|drill bit|milling|cutting|reamer|tool)?\s*(diameter|size|dia)\b.*\(inch\)$|^(mill|milling|drill bit|cutting) diameter$|^drill bit size \(inch\)$/i,
     flutes: /^number of flutes$/i, material: /material$/i, coating: /^coating/i, loc: /^length of cut( \(inch\))?$/i,
