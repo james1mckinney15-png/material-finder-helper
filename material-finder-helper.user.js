@@ -836,7 +836,7 @@
     const iso = t.match(/\b([CDKRSTVW][A-Z]{3})\s*-?\s*(\d{3,6})/); if (iso) o.iso = (iso[1] + iso[2]).toLowerCase();
     const th = t.match(/(#\d+-\d+|\d+\/\d+-\d+|\d+-\d+|M\d+(?:\.\d+)?\s*x\s*[\d.]+)/i); if (th) o.thread = th[1].replace(/\s+/g, '').toLowerCase();
     if (table) Object.entries(table).forEach(([k, v]) => { const key = Object.keys(TOOLSPEC).find(x => TOOLSPEC[x].test(k.trim())); if (!key) return;
-      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore'].includes(key)) { const n = /\bmm\b/i.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
+      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore'].includes(key)) { const n = /\d\s*mm/.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
       else if (key === 'material') o.material = /carbide/i.test(v) ? 'carbide' : /cobalt/i.test(v) ? 'cobalt' : /high speed|hss/i.test(v) ? 'hss' : norm(v);
       else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else if (key === 'point' || key === 'helix' || key === 'angle' || key === 'teeth') { const n = String(v).match(key === 'teeth' ? /\d+/ : /\d{2,3}/); if (n) o[key] = key === 'point' ? +n[0] : n[0]; }
       else if (key === 'series') { const m = String(v).match(/ER\s?-?(\d+)/i); if (m) o.series = 'er' + m[1]; } else if (key === 'taper') o.taper = norm(v).replace(/[\s-]/g, '');
