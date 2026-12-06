@@ -802,7 +802,7 @@
   function specsOf(text, table) {
     const t = ' ' + String(text || '').replace(/[″”]/g, '"').replace(/\s+/g, ' ') + ' ', o = {};
     const inch = re => { const m = t.match(re); return m ? numIn(m[1]) : undefined; };
-    o.dia = inch(/([\d./ -]+)"\s*(?:Diam?\b|Diameter\b|Mill Dia)/i); if (o.dia === undefined && /drill|reamer/i.test(t)) o.dia = inch(/^\s*([\d./ -]*\d)"/); // drill titles often start with the size o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
+    o.dia = inch(/([\d./ -]+)"\s*(?:Diam?\b|Diameter\b|Mill Dia)/i); if (o.dia === undefined && /drill|reamer/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/); // drill titles often start with the size o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
     o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i);
     const fl = t.match(/(\d+)\s*Flutes?\b/i); if (fl) o.flutes = +fl[1];
     const hx = t.match(/(\d+(?:-\d+)?)\s*deg\s*Helix/i); if (hx) o.helix = hx[1];
@@ -819,7 +819,8 @@
     if (table) Object.entries(table).forEach(([k, v]) => { const key = Object.keys(TOOLSPEC).find(x => TOOLSPEC[x].test(k.trim())); if (!key) return;
       if (['dia', 'loc', 'oal', 'shank', 'radius'].includes(key)) { const n = numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
       else if (key === 'material') o.material = /carbide/i.test(v) ? 'carbide' : /cobalt/i.test(v) ? 'cobalt' : /high speed|hss/i.test(v) ? 'hss' : norm(v);
-      else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else o[key] = norm(v); });
+      else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else if (key === 'point' || key === 'helix') { const n = String(v).match(/\d{2,3}/); if (n) o[key] = key === 'point' ? +n[0] : n[0]; }
+      else o[key] = norm(String(v).split(/\s{2,}|\n/)[0]).slice(0, 60); }); // Grainger puts tooltip text in the value
     return o;
   }
   // how each asked-for spec compares: ok, miss, or unknown (the listing does not say)
