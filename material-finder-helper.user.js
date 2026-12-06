@@ -811,7 +811,9 @@
     // metric listings ("6mm Dia", "0.5 mm Corner Radius") read as inches, so one set of rules covers both
     const t = ' ' + String(text || '').replace(/[″”]/g, '"').replace(/\s+/g, ' ').replace(/(?<![xX]\s?)\b(\d+(?:\.\d+)?)\s*mm\b/gi, (m, n) => +(n / 25.4).toFixed(5) + '"') + ' ', o = {};
     const inch = re => { const m = t.match(re); return m ? numIn(m[1]) : undefined; };
-    o.dia = inch(/([\d./ -]+)"\s*(?:Diam?\b|Diameter\b|Mill Dia)/i); if (o.dia === undefined && /drill|reamer|collet|countersink|spot|counterbore|saw|holder/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/); // drill titles often start with the size
+    o.dia = inch(/([\d./ -]+)"\s*(?:Diam?\b|Diameter\b|Mill Dia|Size\b)/i); if (o.dia === undefined && /drill|reamer|collet|countersink|spot|counterbore|saw|holder/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/);
+    // end mills sold as "4 Piece 1/2\" 4 Flute ..." (Travers): the first size that isn't a length is the diameter
+    if (o.dia === undefined && /end ?mill/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"(?!\s*(?:LOC|OAL|Shank|Reach|Corner|Radius|Length|Overall|Flute Length|Neck))/i); // drill titles often start with the size
     o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
     o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i); if (o.radius === undefined) o.radius = inch(/(\.\d+|\d+\/\d+)\s*(?:in\.?\s*)?(?:CORNER RADIUS|CORNER RAD|CR)\b/i);
     const fl = t.match(/(\d+)\s*Flutes?\b/i); if (fl) o.flutes = +fl[1];
