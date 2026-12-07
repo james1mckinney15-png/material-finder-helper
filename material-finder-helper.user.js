@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.10.0
+// @version      1.11.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper, and finds tools for the Tool Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -26,6 +26,7 @@
 // @match        *://*.grainger.com/*
 // @match        *://*.travers.com/*
 // @match        *://*.lakeshorecarbide.com/*
+// @match        *://*.haastooling.com/*
 // @match        *://*.alro.com/*
 // @match        *://getmetals.com/*
 // @match        *://*.getmetals.com/*
@@ -62,7 +63,7 @@
         return u.slice(0, i) + '#mf=' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { return u; } };
     const openTab = (url, opts) => { const t = GM_openInTab(stamp(url), opts); try { mine.add(t); t.onclose = () => mine.delete(t); } catch (e) {} return t; };
     // only open tabs on the vendor sites this helper already works on, whatever page asks
-    const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|mscdirect|grainger|travers|lakeshorecarbide|alro|getmetals)\.com$/;
+    const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|mscdirect|grainger|travers|lakeshorecarbide|haastooling|alro|getmetals)\.com$/;
     const okUrl = u => { try { const x = new URL(u); return x.protocol === 'https:' && VENDORS.test(x.hostname); } catch (e) { return false; } };
     const post = m => window.postMessage(Object.assign({ mfHelper: true }, m), '*');
     const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
@@ -812,11 +813,11 @@
     const t = ' ' + String(text || '').replace(/[″”]/g, '"').replace(/\s+/g, ' ').replace(/(?<![xX]\s?)\b(\d+(?:\.\d+)?)\s*mm\b/gi, (m, n) => +(n / 25.4).toFixed(5) + '"') + ' ', o = {};
     // only the size right before the mark counts: "RUSHMORE 102737 1/2\" Size" is 1/2, not 102737-1/2
     const inch = re => { const m = t.match(re); if (!m) return undefined; const z = String(m[1]).trim().match(/(?:^|[^\d.\/])((?:\d{1,2}[ -])?\d+\/\d+|\d*\.\d+|\d+)$/); return z ? numIn(z[1]) : numIn(m[1]); };
-    o.dia = inch(/([\d./ -]+)"\s*(?:Diam?\b|Diameter\b|Mill Dia|Size\b)/i); if (o.dia === undefined && /drill|reamer|collet|countersink|spot|counterbore|saw|holder/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/);
+    o.dia = inch(/([\d./ -]+)"\s*(?:Ø|Diam?\b|Diameter\b|Mill Dia|Size\b)/i); if (o.dia === undefined && /drill|reamer|collet|countersink|spot|counterbore|saw|holder/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/);
     // end mills sold as "4 Piece 1/2\" 4 Flute ..." (Travers): the first size that isn't a length is the diameter
     if (o.dia === undefined && /end ?mill/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"(?!\s*(?:LOC|OAL|Shank|Reach|Corner|Radius|Length|Overall|Flute Length|Neck))/i); // drill titles often start with the size
     o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
-    o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i); if (o.radius === undefined) o.radius = inch(/(\.\d+|\d+\/\d+)\s*(?:in\.?\s*)?(?:CORNER RADIUS|CORNER RAD|CR)\b/i);
+    o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i); if (o.radius === undefined) o.radius = inch(/(\.\d+|\d+\/\d+)\s*(?:in\.?\s*)?(?:CORNER RADIUS|CORNER RAD|CR)\b/i); if (o.radius === undefined) o.radius = inch(/([\d./ -]+)"\s*Radius\b/i);
     const fl = t.match(/(\d+)\s*Flutes?\b/i); if (fl) o.flutes = +fl[1];
     const hx = t.match(/(\d+(?:-\d+)?)\s*deg\s*Helix/i); if (hx) o.helix = hx[1];
     o.material = /solid carbide|\bcarbide\b/i.test(t) ? 'carbide' : /cobalt/i.test(t) ? 'cobalt' : /high speed steel|\bhss\b/i.test(t) ? 'hss' : undefined;
@@ -974,6 +975,22 @@
         const d0 = c.specs.dia; c.specs = specsOf(c._t + ' Solid Carbide', tbl); if (c.specs.dia === undefined) c.specs.dia = d0; } catch (e) {} }
       list.forEach(c => delete c._t);
       return { total: list.length, used: [], list: rankTools(list), noReviews: true };
+    },
+    // Haas Tooling (checked Dec 6 2026): Haas's own tooling store. Search draws in the browser, 20 to a page; titles carry
+    // every size ('1/2" Ø Carbide End Mill, 4 Flute, ... 1/2" Shank x 1-1/4" LOC, 0.12" Radius'), "Part #: 03-0551", then sale and list price.
+    // Their price sort drops most results, so read by relevance and press their own "Show more" twice (60 listings).
+    'haastooling.com': async () => {
+      const read = () => { const seen = new Map(); $$('a[href*="/p/"]').forEach(a => { let c = a; for (let i = 0; i < 8 && c && !/\$\d/.test(c.innerText || ''); i++) c = c.parentElement; if (!c) return; const u = new URL(a.href, location.href).pathname;
+        const t = (a.textContent || '').trim(); const prev = seen.get(u); if (!prev || t.length > prev.title.length) seen.set(u, { c, a, title: t || (prev && prev.title) || '' }); }); return [...seen.values()]; };
+      if (!await waitFor(() => read().length, 20000)) return { total: 0, used: [], list: [] };
+      for (let k = 0; k < 2; k++) { const more = $$('button').find(b => /^show more$/i.test((b.innerText || '').trim())); if (!more) break; const n0 = read().length; more.click(); await waitFor(() => read().length > n0, 8000); }
+      const total = +((document.title.match(/\((\d[\d,]*)\)/) || [])[1] || '0').replace(/,/g, '');
+      const kind = { 'Ball end mill': [/ball/i, null], 'Corner radius end mill': [/radius/i, /ball/i], 'Square end mill': [null, /ball|radius|chamfer mill/i], 'Roughing end mill': [/rough/i, null] }[TOOL.type] || [null, null];
+      const list = read().map(({ c, a, title }) => { const tx = c.innerText.replace(/\s+/g, ' '), ps = (tx.match(/\$\s*[\d,]+\.\d\d/g) || []).map(x => +x.replace(/[$,\s]/g, '')).filter(x => x > 0);
+        return { url: new URL(a.href, location.href).href.split('?')[0], title, brand: 'Haas Tooling', part: (tx.match(/Part #:\s*(\S+)/) || [])[1] || '', mfr: '', price: ps.length ? Math.min(...ps) : 0,
+          stock: !/out of stock/i.test(tx), reviews: 0, mult: 1, specs: specsOf(title, {}) }; })
+        .filter(x => x.price > 0 && x.title && !/membership/i.test(x.title) && (!kind[0] || kind[0].test(x.title)) && (!kind[1] || !kind[1].test(x.title)));
+      return { total: total || list.length, used: [], list: rankTools(list), noReviews: true };
     }
   };
   // reviews on the best match's own page (MSC): the tab goes there and reads them once they load
