@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.12.0
-// @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper, and finds tools for the Tool Shopper.
+// @version      1.12.1
+// @description  Fills in size, cut length and quantity on vendor pages opened from Shop Helper, and finds material and tool prices for it.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
 // @match        *://*.midweststeelsupply.com/*
@@ -198,7 +198,7 @@
   function banner(ok, text) {
     const b = document.createElement('div'); b.setAttribute('data-mf-banner', '1');
     b.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;background:' + (ok ? '#15191e' : '#7a1f17') + ';color:#fff;font:14px/1.4 system-ui,sans-serif;padding:12px 40px 12px 14px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3)';
-    b.textContent = (ok ? 'Material Shopper: ' : 'Material Shopper could not finish: ') + text;
+    b.textContent = (ok ? 'Shop Helper: ' : 'Shop Helper could not finish: ') + text;
     const x = document.createElement('button'); x.textContent = '×'; x.style.cssText = 'position:absolute;right:8px;top:6px;background:none;border:0;color:#fff;font-size:20px;cursor:pointer'; x.onclick = () => b.remove(); b.append(x);
     document.body.append(b); setTimeout(() => b.remove(), 20000);
   }
@@ -319,7 +319,7 @@
     report({ status: ok ? 'ok' : 'fail', text });
     const site = location.hostname.replace(/^www\./, '');
     const full = text + (ok ? ' Check it before you buy.' : ' This vendor probably updated their website, so the order helper needs a fix. Tell Claude: "Fix the order helper for ' + site + '." The link still opened the right page.');
-    order.done = true; order.ok = ok; order.msg = (ok ? 'Material Shopper: ' : 'Material Shopper could not finish: ') + full; order.doneAt = Date.now(); order.shown = false;
+    order.done = true; order.ok = ok; order.msg = (ok ? 'Shop Helper: ' : 'Shop Helper could not finish: ') + full; order.doneAt = Date.now(); order.shown = false;
     try { sessionStorage.setItem(KEY, JSON.stringify(order)); } catch (e) {}
     banner(ok, full);
   }
@@ -516,7 +516,7 @@
       const s = await waitFor(() => $('select[name=kitoptionpk]')); if (!s) return [false, 'size list not found.'];
       const t = pickSelect(s, need); if (!t) return [false, 'no size on this page is big enough.'];
       const ft = Math.ceil(totalIn / 12 - 1e-9); setVal($('input[name=qty]'), ft);
-      const btn = $('#recalculateBtn'); const m = t + ', ' + ft + ' ft total (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + '; note the cut list at checkout). Check it before you buy.'; order.done = true; order.ok = true; order.msg = 'Material Shopper: ' + m; order.doneAt = Date.now(); order.shown = false; sessionStorage.setItem(KEY, JSON.stringify(order)); if (btn) btn.click();
+      const btn = $('#recalculateBtn'); const m = t + ', ' + ft + ' ft total (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + '; note the cut list at checkout). Check it before you buy.'; order.done = true; order.ok = true; order.msg = 'Shop Helper: ' + m; order.doneAt = Date.now(); order.shown = false; sessionStorage.setItem(KEY, JSON.stringify(order)); if (btn) btn.click();
       return [true, t + ', ' + ft + ' ft total (' + qty + ' pieces of ' + lenTxt(up(len, 1 / 16)) + '; note the cut list at checkout).'];
     },
     'professionalplastics.com': async () => {
