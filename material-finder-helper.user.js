@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.12.1
+// @version      1.13.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from Shop Helper, and finds material and tool prices for it.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -796,13 +796,16 @@
   const TOOL = order.tool && typeof order.tool === 'object' ? order.tool : null;
   const TOOLSPEC = {
     dia: /^(mill|drill bit|milling|cutting|reamer|tool)?\s*(diameter|size|dia)\b.*\(inch\)$|^(mill|milling|drill bit|cutting) diameter$|^drill bit size \(inch\)$/i,
-    flutes: /^number of flutes$/i, material: /^(end mill|drill bit|tap|reamer|tool|cutting tool|insert)?\s*material$/i, coating: /^coating/i, loc: /^length of cut( \(inch\))?$/i,
-    oal: /^overall length( \(inch\))?$/i, shank: /^shank diameter( \(inch\))?$/i, helix: /^helix angle$/i, radius: /corner radius( \(inch\))?$/i,
+    flutes: /^number of flutes$/i, material: /^(end mill|drill bit|tap|reamer|tool|cutting tool|insert)?\s*material$/i, coating: /^coating/i, loc: /^(length of cut|flute length|thread length|cutting length)( \(inch\))?$/i,
+    oal: /^overall length( \(inch\))?$/i, shank: /^(shank|body) diameter( \(inch\))?$/i, helix: /^helix angle$/i, radius: /(corner|nose) radius( \((decimal )?inch\))?$/i,
     thread: /^thread size$/i, point: /^point angle$/i,
     // added Dec 6 2026 with the longer tool list (chamfer mills, countersinks, reamers, saws, inserts, holders)
     angle: /^(included|countersink|chamfer) angle$/i, width: /^(groove |cutting |cut )?width( \(inch\))?$/i, thick: /^(blade )?thickness( \(inch\))?$/i,
     teeth: /^number of teeth$/i, arbor: /^arbor hole( diameter)?( \(inch\))?$/i, series: /^collet series$/i, taper: /^(taper size|shank taper|taper)$/i,
-    gage: /^gage length( \(inch\))?$/i, reach: /^(reach length|reach|length below shank)( \(inch\))?$/i, minbore: /^min(imum)? bore( diameter)?( \(inch\))?$/i
+    gage: /^gage length( \(inch\))?$/i, reach: /^(reach length|reach|length below shank)( \(inch\))?$/i, minbore: /^min(imum)? bore( diameter)?( \(inch\))?$/i,
+    // Dec 6 2026: every dimension of every tool (pilots, inserts' inscribed circle, groove and bore depth, holder noses)
+    pilot: /^(pilot|drill point|point) diameter( \(inch\))?$/i, ic: /^(inscribed circle|i\.?c\.?)( \((decimal )?inch\))?$/i,
+    depth: /^max(imum)?\.? (groove |bore |boring |cutting )?depth( of cut)?( \(inch\))?$/i, nose: /^nose diameter( \(inch\))?$/i
   };
   // how close a size has to be: reamers to the tenth, everything else within half a thou
   const tolOf = k => k === 'dia' && TOOL && /reamer/i.test(TOOL.type || '') ? 0.00005 : 0.0006;
@@ -817,7 +820,7 @@
     o.dia = inch(/([\d./ -]+)"\s*(?:Ø|Diam?\b|Diameter\b|Mill Dia|Size\b)/i); if (o.dia === undefined && /drill|reamer|collet|countersink|spot|counterbore|saw|holder/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/);
     // end mills sold as "4 Piece 1/2\" 4 Flute ..." (Travers): the first size that isn't a length is the diameter
     if (o.dia === undefined && /end ?mill/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"(?!\s*(?:LOC|OAL|Shank|Reach|Corner|Radius|Length|Overall|Flute Length|Neck))/i); // drill titles often start with the size
-    o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i); if (o.shank === undefined) o.shank = inch(/([\d./ -]+)"\s*(?:Smooth |Weldon |Straight )?Shank\b(?!\s*Length)/i);
+    o.loc = inch(/([\d./ -]+)"\s*(?:LOC|Flute Length|Length of Cut|Thread Length)/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i); if (o.shank === undefined) o.shank = inch(/([\d./ -]+)"\s*(?:Smooth |Weldon |Straight )?Shank\b(?!\s*Length)/i);
     o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i); if (o.radius === undefined) o.radius = inch(/(\.\d+|\d+\/\d+)\s*(?:in\.?\s*)?(?:CORNER RADIUS|CORNER RAD|CR)\b/i); if (o.radius === undefined) o.radius = inch(/([\d./ -]+)"\s*Radius\b/i);
     const fl = t.match(/(\d+)\s*Flutes?\b/i); if (fl) o.flutes = +fl[1];
     const hx = t.match(/(\d+(?:-\d+)?)\s*deg\s*Helix/i); if (hx) o.helix = hx[1];
@@ -832,6 +835,7 @@
     o.chamfer = /semi-?bottoming|mod(?:ified|\.)? ?bottoming/i.test(t) ? 'semi-bottoming' : /bottoming/i.test(t) ? 'bottoming' : /\bplug\b/i.test(t) ? 'plug' : /\btaper\b(?! length)/i.test(t) ? 'taper' : undefined;
     // longer tool list: read what the titles say
     o.width = inch(/([\d./ -]+)"\s*(?:Groove |Cutting |Cut )?Width/i); o.thick = inch(/([\d./ -]+)"\s*(?:Blade )?Thick/i); o.arbor = inch(/([\d./ -]+)"\s*Arbor/i);
+    o.pilot = inch(/([\d./ -]+)"\s*Pilot\b/i); o.ic = inch(/([\d./ -]+)"\s*(?:I\.?C\.?|Inscribed Circle)\b/i); o.nose = inch(/([\d./ -]+)"\s*Nose Dia/i); o.depth = inch(/([\d./ -]+)"\s*Max(?:imum)?\.?\s*(?:Groove |Bore |Boring |Cutting )?Depth/i);
     o.gage = inch(/([\d./ -]+)"\s*Gage Length/i); o.reach = inch(/([\d./ -]+)"\s*(?:Reach|Length Below Shank|LBS)\b/i); o.minbore = inch(/([\d./ -]+)"\s*Min(?:imum)?\.? Bore/i);
     const tt = t.match(/(\d+)\s*Teeth/i); if (tt) o.teeth = tt[1];
     const an = t.match(/(\d{2,3})\s*(?:°|deg)\s*(?:Included|Chamfer|Countersink)?\s*(?:Angle)?/i); if (an && !/point/i.test(t.slice(an.index, an.index + 30))) o.angle = an[1];
@@ -844,7 +848,7 @@
     const iso = t.match(/\b([CDKRSTVW][A-Z]{3})\s*-?\s*(\d{3,6})/); if (iso) o.iso = (iso[1] + iso[2]).toLowerCase();
     const th = t.match(/(#\d+-\d+|\d+\/\d+-\d+|\d+-\d+|M\d+(?:\.\d+)?\s*x\s*[\d.]+)/i); if (th) o.thread = th[1].replace(/\s+/g, '').toLowerCase();
     if (table) Object.entries(table).forEach(([k, v]) => { const key = Object.keys(TOOLSPEC).find(x => TOOLSPEC[x].test(k.trim())); if (!key) return;
-      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach', 'shlen'].includes(key)) { const n = /\d\s*mm/.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
+      if (['dia', 'loc', 'oal', 'shank', 'radius', 'width', 'thick', 'arbor', 'gage', 'minbore', 'reach', 'shlen', 'pilot', 'ic', 'depth', 'nose'].includes(key)) { const n = /\d\s*mm/.test(v) ? numIn(v) / 25.4 : numIn(v); if (isFinite(n)) o[key] = n; } else if (key === 'flutes') { const n = parseInt(v, 10); if (n) o.flutes = n; }
       else if (key === 'material') o.material = /carbide/i.test(v) ? 'carbide' : /cobalt/i.test(v) ? 'cobalt' : /high speed|hss/i.test(v) ? 'hss' : norm(v);
       else if (key === 'coating') o.coating = /uncoated|bright/i.test(v) ? 'uncoated' : norm(v); else if (key === 'point' || key === 'helix' || key === 'angle' || key === 'teeth') { const n = String(v).match(key === 'teeth' ? /\d+/ : /\d{2,3}/); if (n) o[key] = key === 'point' ? +n[0] : n[0]; }
       else if (key === 'series') { const m = String(v).match(/ER\s?-?(\d+)/i); if (m) o.series = 'er' + m[1]; } else if (key === 'taper') o.taper = norm(v).replace(/[\s-]/g, '');
