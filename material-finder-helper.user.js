@@ -1016,7 +1016,9 @@
         [/reach|length below/, 'Reach Length'], [/material/, 'Material'], [/^(size|decimal.*|dia(meter)?|cutter dia.*|body dia.*|mill dia.*|drill (size|dia.*))$/, 'size']];
       const list = [];
       for (const pu of [...prods].slice(0, 30)) { let d; try { d = await toolDoc(pu); } catch (e) { continue; }
-        const h1 = ((d.querySelector('h1') || {}).textContent || '').trim(), tb = [...d.querySelectorAll('table')].find(x => /Price/i.test(x.textContent) && /Item/i.test(x.textContent)); if (!tb) continue;
+        // the page heading is often empty: the page name in the address says the rest ("carbide-end-mills-4-flute-single-end-stub-length")
+        const slug = decodeURIComponent(pu.replace(/\/$/, '').split('/').pop()).replace(/-/g, ' ').replace(/\b(\d) flute\b/gi, '$1 Flute').replace(/\b\w/g, x => x.toUpperCase());
+        const h1 = ([...d.querySelectorAll('h1,h2')].map(x => x.textContent.trim()).find(x => x.length > 5) || '') + ' ' + slug, tb = [...d.querySelectorAll('table')].find(x => /Price/i.test(x.textContent) && /Item/i.test(x.textContent)); if (!tb) continue;
         const rows = [...tb.querySelectorAll('tr')], hi = rows.findIndex(r => /Price/i.test(r.textContent) && /Item/i.test(r.textContent)); if (hi < 0) continue;
         const heads = [...rows[hi].children].map(x => x.textContent.trim().toLowerCase());
         rows.slice(hi + 1).forEach(r => { const cells = [...r.children].map(x => x.textContent.trim().replace(/\s+/g, ' ')); if (!/\$\s*\d/.test(r.textContent)) return;
@@ -1025,7 +1027,7 @@
             if (k === 'part') part = v; else if (k === 'stock') stock = !/^0$/.test(v); else if (k === 'price') price = money1(v) || 0;
             else if (k === 'size') { if (/\d\s*-\s*\d|^M\d/i.test(v)) tbl['Thread Size'] = v; else { const dm = v.match(/\d*\.\d+/); tbl['Mill Diameter'] = dm ? dm[0] : v; extra.push(v.split(' ')[0]); } }
             else if (k) tbl[k] = v; else if (!/image|quantity|index/.test(h)) extra.push(v); });
-          if (price > 0) list.push({ url: new URL(pu, location.href).href, title: h1 + (extra.length ? ' ' + extra.join(' ') : ''), brand: (h1.match(/^(Harvey|Micro ?100|Dorian|Whitney)/i) || ['Kodiak'])[0], part, mfr: '', price, stock, reviews: 0, mult: 1, specs: specsOf(h1 + ' ' + extra.join(' '), tbl) }); }); }
+          if (price > 0) list.push({ url: new URL(pu, location.href).href, title: (slug + (extra.length ? ' ' + extra.join(' ') : '')).trim(), brand: (h1.match(/^(Harvey|Micro ?100|Dorian|Whitney)/i) || ['Kodiak'])[0], part, mfr: '', price, stock, reviews: 0, mult: 1, specs: specsOf(h1 + ' ' + extra.join(' '), tbl) }); }); }
       return { total: list.length, used: [], list: rankTools(list), noReviews: true };
     }
   };
