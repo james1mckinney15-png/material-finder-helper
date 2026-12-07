@@ -980,8 +980,9 @@
     // every size ('1/2" Ø Carbide End Mill, 4 Flute, ... 1/2" Shank x 1-1/4" LOC, 0.12" Radius'), "Part #: 03-0551", then sale and list price.
     // Their price sort drops most results, so read by relevance and press their own "Show more" twice (60 listings).
     'haastooling.com': async () => {
+      // "Sale" / "New" badges ride in the link text, so they are cut off the title
       const read = () => { const seen = new Map(); $$('a[href*="/p/"]').forEach(a => { let c = a; for (let i = 0; i < 8 && c && !/\$\d/.test(c.innerText || ''); i++) c = c.parentElement; if (!c) return; const u = new URL(a.href, location.href).pathname;
-        const t = (a.textContent || '').trim(); const prev = seen.get(u); if (!prev || t.length > prev.title.length) seen.set(u, { c, a, title: t || (prev && prev.title) || '' }); }); return [...seen.values()]; };
+        const t = (a.textContent || '').trim().replace(/^((?:New|Sale|Clearance|Hot)\s*)+/i, ''); const prev = seen.get(u); if (!prev || t.length > prev.title.length) seen.set(u, { c, a, title: t || (prev && prev.title) || '' }); }); return [...seen.values()]; };
       if (!await waitFor(() => read().length, 20000)) return { total: 0, used: [], list: [] };
       for (let k = 0; k < 2; k++) { const more = $$('button').find(b => /^show more$/i.test((b.innerText || '').trim())); if (!more) break; const n0 = read().length; more.click(); await waitFor(() => read().length > n0, 8000); }
       const total = +((document.title.match(/\((\d[\d,]*)\)/) || [])[1] || '0').replace(/,/g, '');
