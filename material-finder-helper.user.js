@@ -1003,9 +1003,10 @@
       const mat = (TOOL.specs.find(x => x.k === 'material') || {}).v || '', em = ['sq', 'ball', 'cr', 'rough'].includes(id);
       const cats = em ? (/carbide/i.test(mat) ? ['carbide-end-mills'] : /hss|cobalt/i.test(mat) ? ['end-mills-hss-and-cobalt'] : ['carbide-end-mills', 'end-mills-hss-and-cobalt'])
         : { chamf: ['chamfer-mills'], drill: ['drills'], spot: ['spotting-drills'], center: ['combined-drill-and-countersinks'], ream: ['reamers'], cbore: ['reamers'], csink: ['countersinks'], tap: ['taps'], tmill: ['threadmills'] }[id];
-      const want = { ball: /ball/i, cr: /radius/i, rough: /rough/i, cbore: /counterbore/i, ream: /chucking|reamer/i }[id], skip = { sq: /ball|radius|chamfer|rough|set/i, ream: /bridge|construction|counterbore|set/i, drill: /set|wrench|reamer/i, tap: /set|wrench|die/i }[id] || /set\b|sets\b/i;
+      const want = { ball: /ball/i, cr: /radius/i, rough: /rough/i, cbore: /counterbore/i, ream: /chucking/i }[id], skip = { sq: /ball|radius|chamfer|rough|set/i, ream: /bridge|construction|counterbore|taper|pin|set/i, drill: /set|wrench|reamer/i, tap: /set|wrench|die/i }[id] || /set\b|sets\b/i;
       const fq = TOOL.specs.find(x => x.k === 'flutes'), fl = fq ? String(fq.v) : '';
-      const okSlug = (p, final) => { if (skip && skip.test(p)) return false; const f = p.match(/(\d)-flute/i); if (fl && f && f[1] !== fl) return false; return !final || !want || want.test(p); };
+      const dq = (TOOL.specs.find(x => x.k === 'dtype') || {}).v || '', dWant = id === 'drill' ? (/jobber/i.test(dq) ? /jobber/i : /screw/i.test(dq) ? /stub|screw/i : /taper length/i.test(dq) ? /taper-length/i : null) : null;
+      const okSlug = (p, final) => { if (skip && skip.test(p)) return false; if (dWant && /^\/viewseries\//i.test(p) && !dWant.test(p)) return false; const f = p.match(/(\d)-flute/i); if (fl && f && f[1] !== fl) return false; return !final || !want || want.test(p); };
       const links = (d, re) => [...new Set([...d.querySelectorAll('a[href]')].map(a => new URL(a.getAttribute('href'), location.href).pathname).filter(x => re.test(x)))];
       const prods = new Set();
       for (const c of cats) { let d; try { d = await toolDoc('/viewcategory/' + c); } catch (e) { continue; }
@@ -1015,7 +1016,7 @@
         [/^flutes?$|of flutes/, 'Number of Flutes'], [/coating|finish/, 'Coating'], [/radius/, 'Corner Radius'], [/point/, 'Point Angle'], [/angle/, 'Included Angle'], [/thread|tap size/, 'Thread Size'],
         [/reach|length below/, 'Reach Length'], [/material/, 'Material'], [/^(size|decimal.*|dia(meter)?|cutter dia.*|body dia.*|mill dia.*|drill (size|dia.*))$/, 'size']];
       const list = [];
-      for (const pu of [...prods].slice(0, 30)) { let d; try { d = await toolDoc(pu); } catch (e) { continue; }
+      for (const pu of [...prods].slice(0, 40)) { let d; try { d = await toolDoc(pu); } catch (e) { continue; }
         // the page heading is often empty: the page name in the address says the rest ("carbide-end-mills-4-flute-single-end-stub-length")
         const slug = decodeURIComponent(pu.replace(/\/$/, '').split('/').pop()).replace(/-/g, ' ').replace(/\b(\d) flute\b/gi, '$1 Flute').replace(/\b\w/g, x => x.toUpperCase());
         const h1 = ([...d.querySelectorAll('h1,h2')].map(x => x.textContent.trim()).find(x => x.length > 5) || '') + ' ' + slug, tb = [...d.querySelectorAll('table')].find(x => /Price/i.test(x.textContent) && /Item/i.test(x.textContent)); if (!tb) continue;
