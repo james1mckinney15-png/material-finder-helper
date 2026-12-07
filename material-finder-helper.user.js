@@ -810,13 +810,13 @@
   // the specs a title or spec list states
   function specsOf(text, table) {
     // metric listings ("6mm Dia", "0.5 mm Corner Radius") read as inches, so one set of rules covers both
-    const t = ' ' + String(text || '').replace(/[″”]/g, '"').replace(/\s+/g, ' ').replace(/(?<![xX]\s?)\b(\d+(?:\.\d+)?)\s*mm\b/gi, (m, n) => +(n / 25.4).toFixed(5) + '"') + ' ', o = {};
+    const t = ' ' + String(text || '').replace(/[″”]/g, '"').replace(/\s+/g, ' ').replace(/(?<![xX]\s?)\b(\d+(?:\.\d+)?)\s*mm\b/gi, (m, n) => +(n / 25.4).toFixed(5) + '"').replace(/(\d)"-(\d)/g, '$1-$2') + ' ', o = {}; // Haas writes 1/4"-20
     // only the size right before the mark counts: "RUSHMORE 102737 1/2\" Size" is 1/2, not 102737-1/2
     const inch = re => { const m = t.match(re); if (!m) return undefined; const z = String(m[1]).trim().match(/(?:^|[^\d.\/])((?:\d{1,2}[ -])?\d+\/\d+|\d*\.\d+|\d+)$/); return z ? numIn(z[1]) : numIn(m[1]); };
     o.dia = inch(/([\d./ -]+)"\s*(?:Ø|Diam?\b|Diameter\b|Mill Dia|Size\b)/i); if (o.dia === undefined && /drill|reamer|collet|countersink|spot|counterbore|saw|holder/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"/);
     // end mills sold as "4 Piece 1/2\" 4 Flute ..." (Travers): the first size that isn't a length is the diameter
     if (o.dia === undefined && /end ?mill/i.test(t)) o.dia = inch(/(?:^|[ ,])(\d+(?:[ -]\d+\/\d+|\/\d+|\.\d+)?|\.\d+)"(?!\s*(?:LOC|OAL|Shank|Reach|Corner|Radius|Length|Overall|Flute Length|Neck))/i); // drill titles often start with the size
-    o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i);
+    o.loc = inch(/([\d./ -]+)"\s*LOC/i); o.oal = inch(/([\d./ -]+)"\s*OAL/i); o.shank = inch(/([\d./ -]+)"\s*Shank Dia/i); if (o.shank === undefined) o.shank = inch(/([\d./ -]+)"\s*(?:Smooth |Weldon |Straight )?Shank\b(?!\s*Length)/i);
     o.radius = inch(/([\d./ -]+)"\s*Corner Radius/i); if (o.radius === undefined) o.radius = inch(/(\.\d+|\d+\/\d+)\s*(?:in\.?\s*)?(?:CORNER RADIUS|CORNER RAD|CR)\b/i); if (o.radius === undefined) o.radius = inch(/([\d./ -]+)"\s*Radius\b/i);
     const fl = t.match(/(\d+)\s*Flutes?\b/i); if (fl) o.flutes = +fl[1];
     const hx = t.match(/(\d+(?:-\d+)?)\s*deg\s*Helix/i); if (hx) o.helix = hx[1];
@@ -828,7 +828,7 @@
     // drills and taps: the kind, as their titles name it
     o.dtype = /jobber/i.test(t) ? 'jobber length' : /screw machine|stub/i.test(t) ? 'screw machine length' : /taper length/i.test(t) ? 'taper length' : /spotting|spot drill/i.test(t) ? 'spotting' : /center drill|combined drill/i.test(t) ? 'center drill' : undefined;
     o.tstyle = /spiral point|gun tap/i.test(t) ? 'spiral point' : /spiral flute/i.test(t) ? 'spiral flute' : /thread forming|roll form|forming tap/i.test(t) ? 'thread forming' : /hand tap|straight flute/i.test(t) ? 'hand (straight flute)' : undefined;
-    o.chamfer = /semi-?bottoming/i.test(t) ? 'semi-bottoming' : /bottoming/i.test(t) ? 'bottoming' : /\bplug\b/i.test(t) ? 'plug' : /\btaper\b(?! length)/i.test(t) ? 'taper' : undefined;
+    o.chamfer = /semi-?bottoming|mod(?:ified|\.)? ?bottoming/i.test(t) ? 'semi-bottoming' : /bottoming/i.test(t) ? 'bottoming' : /\bplug\b/i.test(t) ? 'plug' : /\btaper\b(?! length)/i.test(t) ? 'taper' : undefined;
     // longer tool list: read what the titles say
     o.width = inch(/([\d./ -]+)"\s*(?:Groove |Cutting |Cut )?Width/i); o.thick = inch(/([\d./ -]+)"\s*(?:Blade )?Thick/i); o.arbor = inch(/([\d./ -]+)"\s*Arbor/i);
     o.gage = inch(/([\d./ -]+)"\s*Gage Length/i); o.reach = inch(/([\d./ -]+)"\s*(?:Reach|Length Below Shank|LBS)\b/i); o.minbore = inch(/([\d./ -]+)"\s*Min(?:imum)?\.? Bore/i);
