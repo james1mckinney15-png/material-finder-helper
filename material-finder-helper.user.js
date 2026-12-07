@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Material Finder order helper
 // @namespace    arlington-precision-material-finder
-// @version      1.11.0
+// @version      1.12.0
 // @description  Fills in size, cut length and quantity on vendor pages opened from the Material Shopper, and finds tools for the Tool Shopper.
 // @match        *://*.onlinemetals.com/*
 // @match        *://*.metalsdepot.com/*
@@ -27,6 +27,7 @@
 // @match        *://*.travers.com/*
 // @match        *://*.lakeshorecarbide.com/*
 // @match        *://*.haastooling.com/*
+// @match        *://*.kodiakcuttingtools.com/*
 // @match        *://*.alro.com/*
 // @match        *://getmetals.com/*
 // @match        *://*.getmetals.com/*
@@ -63,7 +64,7 @@
         return u.slice(0, i) + '#mf=' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { return u; } };
     const openTab = (url, opts) => { const t = GM_openInTab(stamp(url), opts); try { mine.add(t); t.onclose = () => mine.delete(t); } catch (e) {} return t; };
     // only open tabs on the vendor sites this helper already works on, whatever page asks
-    const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|mscdirect|grainger|travers|lakeshorecarbide|haastooling|alro|getmetals)\.com$/;
+    const VENDORS = /(^|\.)(onlinemetals|metalsdepot|midweststeelsupply|speedymetals|allmetalsinc|coremarkmetals|metalsupermarkets|interstateplastics|professionalplastics|ryerson|noxmetals|mcmaster|mscdirect|grainger|travers|lakeshorecarbide|haastooling|kodiakcuttingtools|alro|getmetals)\.com$/;
     const okUrl = u => { try { const x = new URL(u); return x.protocol === 'https:' && VENDORS.test(x.hostname); } catch (e) { return false; } };
     const post = m => window.postMessage(Object.assign({ mfHelper: true }, m), '*');
     const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '';
@@ -992,6 +993,40 @@
           stock: !/out of stock/i.test(tx), reviews: 0, mult: 1, specs: specsOf(title, {}) }; })
         .filter(x => x.price > 0 && x.title && !/membership/i.test(x.title) && (!kind[0] || kind[0].test(x.title)) && (!kind[1] || !kind[1].test(x.title)));
       return { total: total || list.length, used: [], list: rankTools(list), noReviews: true };
+    },
+    // Kodiak Cutting Tools (checked Dec 6 2026): sells its own tools plus Harvey, Micro 100, Dorian and Whitney. Category
+    // (/viewcategory/x) -> series (/viewseries/x/y/) -> product tables (/viewproducts/...): one row per size with
+    // Item | Size | Shank Diameter | Length of Cut | Overall Length | Flutes | Coating | In Stock | Price. Page names say flutes, ball, coating.
+    'kodiakcuttingtools.com': async () => {
+      const id = { 'Square end mill': 'sq', 'Ball end mill': 'ball', 'Corner radius end mill': 'cr', 'Roughing end mill': 'rough', 'Chamfer mill': 'chamf', 'Drill': 'drill', 'Spot drill': 'spot',
+        'Center drill': 'center', 'Reamer': 'ream', 'Countersink': 'csink', 'Counterbore': 'cbore', 'Tap': 'tap', 'Thread mill': 'tmill' }[TOOL.type]; if (!id) return { total: 0, used: [], list: [] };
+      const mat = (TOOL.specs.find(x => x.k === 'material') || {}).v || '', em = ['sq', 'ball', 'cr', 'rough'].includes(id);
+      const cats = em ? (/carbide/i.test(mat) ? ['carbide-end-mills'] : /hss|cobalt/i.test(mat) ? ['end-mills-hss-and-cobalt'] : ['carbide-end-mills', 'end-mills-hss-and-cobalt'])
+        : { chamf: ['chamfer-mills'], drill: ['drills'], spot: ['spotting-drills'], center: ['combined-drill-and-countersinks'], ream: ['reamers'], cbore: ['reamers'], csink: ['countersinks'], tap: ['taps'], tmill: ['threadmills'] }[id];
+      const want = { ball: /ball/i, cr: /radius/i, rough: /rough/i, cbore: /counterbore/i, ream: /chucking|reamer/i }[id], skip = { sq: /ball|radius|chamfer|rough|set/i, ream: /bridge|construction|counterbore|set/i, drill: /set|wrench|reamer/i, tap: /set|wrench|die/i }[id] || /set\b|sets\b/i;
+      const fq = TOOL.specs.find(x => x.k === 'flutes'), fl = fq ? String(fq.v) : '';
+      const okSlug = (p, final) => { if (skip && skip.test(p)) return false; const f = p.match(/(\d)-flute/i); if (fl && f && f[1] !== fl) return false; return !final || !want || want.test(p); };
+      const links = (d, re) => [...new Set([...d.querySelectorAll('a[href]')].map(a => new URL(a.getAttribute('href'), location.href).pathname).filter(x => re.test(x)))];
+      const prods = new Set();
+      for (const c of cats) { let d; try { d = await toolDoc('/viewcategory/' + c); } catch (e) { continue; }
+        links(d, /^\/viewproducts\//i).filter(x => okSlug(x, true) && !/sale|\.pdf/i.test(x)).forEach(x => prods.add(x));
+        for (const sr of links(d, new RegExp('^/viewseries/' + c + '/', 'i')).filter(x => okSlug(x, false)).slice(0, 15)) { try { const sd = await toolDoc(sr); links(sd, /^\/viewproducts\//i).filter(x => okSlug(x, true)).forEach(x => prods.add(x)); } catch (e) {} } }
+      const KEY = [[/^item/, 'part'], [/in stock/, 'stock'], [/price/, 'price'], [/shank/, 'Shank Diameter'], [/length of cut|flute length|cutting length|^loc$/, 'Length of Cut'], [/overall|^oal$/, 'Overall Length'],
+        [/^flutes?$|of flutes/, 'Number of Flutes'], [/coating|finish/, 'Coating'], [/radius/, 'Corner Radius'], [/point/, 'Point Angle'], [/angle/, 'Included Angle'], [/thread|tap size/, 'Thread Size'],
+        [/reach|length below/, 'Reach Length'], [/material/, 'Material'], [/^(size|decimal.*|dia(meter)?|cutter dia.*|body dia.*|mill dia.*|drill (size|dia.*))$/, 'size']];
+      const list = [];
+      for (const pu of [...prods].slice(0, 30)) { let d; try { d = await toolDoc(pu); } catch (e) { continue; }
+        const h1 = ((d.querySelector('h1') || {}).textContent || '').trim(), tb = [...d.querySelectorAll('table')].find(x => /Price/i.test(x.textContent) && /Item/i.test(x.textContent)); if (!tb) continue;
+        const rows = [...tb.querySelectorAll('tr')], hi = rows.findIndex(r => /Price/i.test(r.textContent) && /Item/i.test(r.textContent)); if (hi < 0) continue;
+        const heads = [...rows[hi].children].map(x => x.textContent.trim().toLowerCase());
+        rows.slice(hi + 1).forEach(r => { const cells = [...r.children].map(x => x.textContent.trim().replace(/\s+/g, ' ')); if (!/\$\s*\d/.test(r.textContent)) return;
+          const tbl = {}, extra = []; let part = '', stock = true, price = 0;
+          heads.forEach((h, i) => { const v = cells[i] || ''; if (!v) return; const k = (KEY.find(([re]) => re.test(h)) || [])[1];
+            if (k === 'part') part = v; else if (k === 'stock') stock = !/^0$/.test(v); else if (k === 'price') price = money1(v) || 0;
+            else if (k === 'size') { if (/\d\s*-\s*\d|^M\d/i.test(v)) tbl['Thread Size'] = v; else { const dm = v.match(/\d*\.\d+/); tbl['Mill Diameter'] = dm ? dm[0] : v; extra.push(v.split(' ')[0]); } }
+            else if (k) tbl[k] = v; else if (!/image|quantity|index/.test(h)) extra.push(v); });
+          if (price > 0) list.push({ url: new URL(pu, location.href).href, title: h1 + (extra.length ? ' ' + extra.join(' ') : ''), brand: (h1.match(/^(Harvey|Micro ?100|Dorian|Whitney)/i) || ['Kodiak'])[0], part, mfr: '', price, stock, reviews: 0, mult: 1, specs: specsOf(h1 + ' ' + extra.join(' '), tbl) }); }); }
+      return { total: list.length, used: [], list: rankTools(list), noReviews: true };
     }
   };
   // reviews on the best match's own page (MSC): the tab goes there and reads them once they load
