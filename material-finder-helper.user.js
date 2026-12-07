@@ -1016,7 +1016,14 @@
         [/^flutes?$|of flutes/, 'Number of Flutes'], [/coating|finish/, 'Coating'], [/radius/, 'Corner Radius'], [/point/, 'Point Angle'], [/angle/, 'Included Angle'], [/thread|tap size/, 'Thread Size'],
         [/reach|length below/, 'Reach Length'], [/material/, 'Material'], [/^(size|decimal.*|dia(meter)?|cutter dia.*|body dia.*|mill dia.*|drill (size|dia.*))$/, 'size']];
       const list = [];
-      for (const pu of [...prods].slice(0, 40)) { let d; try { d = await toolDoc(pu); } catch (e) { continue; }
+      // their size tables run several pages; "Next" is their own form post, so send the page's form the way the button does
+      const nextPage = async (d, pu) => { const a = [...d.querySelectorAll('a[href^="javascript:__doPostBack"]')].find(x => /^next$/i.test(x.textContent.trim())); const f = d.querySelector('form'); if (!a || !f) return null;
+        const tgt = (a.getAttribute('href').match(/__doPostBack\('([^']+)'/) || [])[1]; if (!tgt) return null; const fd = new URLSearchParams();
+        f.querySelectorAll('input[type=hidden]').forEach(i => { if (i.name) fd.set(i.name, i.value || ''); }); fd.set('__EVENTTARGET', tgt); fd.set('__EVENTARGUMENT', '');
+        try { const r = await fetch(pu, { method: 'POST', body: fd, credentials: 'same-origin' }); return new DOMParser().parseFromString(await r.text(), 'text/html'); } catch (e) { return null; } };
+      let fetched = 0;
+      for (const pu of [...prods]) { if (fetched >= 60) break; let d; try { d = await toolDoc(pu); fetched++; } catch (e) { continue; }
+       for (let pg = 0; d && pg < 6; pg++, d = fetched < 60 ? (fetched++, await nextPage(d, pu)) : null) {
         // the page heading is often empty: the page name in the address says the rest ("carbide-end-mills-4-flute-single-end-stub-length")
         const slug = decodeURIComponent(pu.replace(/\/$/, '').split('/').pop()).replace(/-/g, ' ').replace(/\b(\d) flute\b/gi, '$1 Flute').replace(/\b\w/g, x => x.toUpperCase());
         const h1 = ([...d.querySelectorAll('h1,h2')].map(x => x.textContent.trim()).find(x => x.length > 5) || '') + ' ' + slug, tb = [...d.querySelectorAll('table')].find(x => /Price/i.test(x.textContent) && /Item/i.test(x.textContent)); if (!tb) continue;
@@ -1024,11 +1031,12 @@
         const heads = [...rows[hi].children].map(x => x.textContent.trim().toLowerCase());
         rows.slice(hi + 1).forEach(r => { const cells = [...r.children].map(x => x.textContent.trim().replace(/\s+/g, ' ')); if (!/\$\s*\d/.test(r.textContent)) return;
           const tbl = {}, extra = []; let part = '', stock = true, price = 0;
+          const qs = r.querySelector('select'), mult = qs ? Math.min(...[...qs.options].map(o => +o.value || +o.textContent).filter(n => n > 0)) : 1; // sold by the dozen: 0/12/24...
           heads.forEach((h, i) => { const v = cells[i] || ''; if (!v) return; const k = (KEY.find(([re]) => re.test(h)) || [])[1];
             if (k === 'part') part = v; else if (k === 'stock') stock = !/^0$/.test(v); else if (k === 'price') price = money1(v) || 0;
             else if (k === 'size') { if (/\d\s*-\s*\d|^M\d/i.test(v)) tbl['Thread Size'] = v; else { const dm = v.match(/\d*\.\d+/); tbl['Mill Diameter'] = dm ? dm[0] : v; extra.push(v.split(' ')[0]); } }
             else if (k) tbl[k] = v; else if (!/image|quantity|index/.test(h)) extra.push(v); });
-          if (price > 0) list.push({ url: new URL(pu, location.href).href, title: (slug + (extra.length ? ' ' + extra.join(' ') : '')).trim(), brand: (h1.match(/^(Harvey|Micro ?100|Dorian|Whitney)/i) || ['Kodiak'])[0], part, mfr: '', price, stock, reviews: 0, mult: 1, specs: specsOf(h1 + ' ' + extra.join(' '), tbl) }); }); }
+          if (price > 0) list.push({ url: new URL(pu, location.href).href, title: (slug + (extra.length ? ' ' + extra.join(' ') : '')).trim(), brand: (h1.match(/^(Harvey|Micro ?100|Dorian|Whitney)/i) || ['Kodiak'])[0], part, mfr: '', price, stock, reviews: 0, mult: isFinite(mult) && mult > 1 ? mult : 1, specs: specsOf(h1 + ' ' + extra.join(' '), tbl) }); }); } }
       return { total: list.length, used: [], list: rankTools(list), noReviews: true };
     }
   };
